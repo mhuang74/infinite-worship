@@ -1,5 +1,6 @@
-import type { Beat, Song } from './types';
+import type { Beat, Song, SongSection } from './types';
 import { parseLrc, type LyricLine } from './lrc';
+import { parseSongSections } from './sections';
 
 export interface LoadedSong {
   /** Analysis beats (the `segments` array the AudioEngine schedules). */
@@ -15,6 +16,11 @@ export interface LoadedSong {
    * Playback never fails on lyrics.
    */
   lyrics: LyricLine[] | null;
+  /**
+   * Timed Song Sections (migration 0004) from the Song's own metadata, or
+   * null when the Song has none. Metadata only — no fetch, no load failure.
+   */
+  sections: SongSection[] | null;
 }
 
 /**
@@ -77,5 +83,11 @@ export async function loadSongForPlayback(song: Song): Promise<LoadedSong> {
   const audioBlob = await audioResponse.blob();
   const audioFile = new File([audioBlob], song.title, { type: audioBlob.type || 'audio/mpeg' });
 
-  return { beats, audioFile, sources: { audio: song.audio_url, analysis: song.analysis_url }, lyrics };
+  return {
+    beats,
+    audioFile,
+    sources: { audio: song.audio_url, analysis: song.analysis_url },
+    lyrics,
+    sections: parseSongSections(song.sections),
+  };
 }

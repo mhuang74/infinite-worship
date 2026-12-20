@@ -22,6 +22,18 @@ export interface JumpEvent {
 
 export type SongStatus = 'pending' | 'processing' | 'ready' | 'failed';
 
+/**
+ * One timed section of a Song's original recording (migration 0004), copied
+ * from the SOW Recording at Import — the same sections Song Arrangement uses.
+ * Times are seconds on the ORIGINAL recording's timeline, not the worker's
+ * trimmed analysis timeline. Labels are displayed verbatim.
+ */
+export interface SongSection {
+  label: string;
+  start: number;
+  end: number;
+}
+
 export interface Song {
   song_id: string;
   title: string;
@@ -36,6 +48,8 @@ export interface Song {
   source: 'upload' | 'sow';
   /** SOW recording content hash (64-hex) iff source = 'sow'. */
   sow_recording_id: string | null;
+  /** Timed Song Sections copied from SOW at Import; null for uploads or when unavailable. */
+  sections: SongSection[] | null;
   created_at: string;
 }
 

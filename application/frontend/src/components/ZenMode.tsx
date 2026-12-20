@@ -57,6 +57,11 @@ interface ZenModeProps {
    * so it stays correct across jumps; gap placeholders render blank.
    */
   lyrics: LyricLine[] | null;
+  /**
+   * Current Song Section label while Song Section Mode is active, or null
+   * when the mode is off / playback is in a gap. Rendered verbatim at the top.
+   */
+  currentSectionLabel?: string | null;
   /** True while audio is actually running. */
   isPlaying: boolean;
   /** Toggle play/pause (gate resume, paused-overlay tap, corner ⏸/▶). */
@@ -180,7 +185,7 @@ const paintZenCanvas = (
   );
 };
 
-const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch, beatPlayCounts, lyrics, isPlaying, onTogglePlayback, onJumpToBeat, onExit }) => {
+const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch, beatPlayCounts, lyrics, currentSectionLabel = null, isPlaying, onTogglePlayback, onJumpToBeat, onExit }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [showExit, setShowExit] = useState(true);
@@ -668,6 +673,17 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
       aria-label="Zen mode — fullscreen visualization"
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
+
+      {/* Current Song Section label (Song Section Mode): verbatim, small and
+          muted at the top; does not shift the ring or alter lyric layout, and
+          stays visible even when the Song has no usable lyrics. */}
+      {currentSectionLabel !== null && (
+        <div className="pointer-events-none absolute inset-x-0 top-6 z-10 px-6 text-center">
+          <span className="text-[13px] font-semibold tracking-[0.04em] text-on-surface-variant">
+            {currentSectionLabel}
+          </span>
+        </div>
+      )}
 
       {/* Single centered lyric line (issue #60, map decision): one line at a
           time, blank (space reserved) on gap placeholders and before the

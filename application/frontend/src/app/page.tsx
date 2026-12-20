@@ -14,9 +14,10 @@ import type { CatalogSong } from '@/components/CatalogBrowse';
 import { AudioEngine, createAudioBuffer } from '@/lib/audio';
 import { loadSongForPlayback } from '@/lib/player';
 import type { LyricLine } from '@/lib/lrc';
+import { sectionAt } from '@/lib/sections';
 import { importSong, isPlayable, removeSong } from '@/lib/upload';
 import { formatClock } from '@/lib/format';
-import type { Beat, Song, JumpEvent } from '@/lib/types';
+import type { Beat, Song, SongSection, JumpEvent } from '@/lib/types';
 
 const TABS = [
   { id: 'library', label: 'Song Library' },
@@ -104,6 +105,14 @@ export default function HomePage() {
   // the Song has no LRC or it failed the ≥2-line validity bar. Kept beside
   // songData so a song switch replaces (or clears) them atomically.
   const [lyrics, setLyrics] = useState<LyricLine[] | null>(null);
+  // Song Sections of the loaded Song (Song Section Mode): imports only; null
+  // when the Song has no usable sections. Replaced/cleared atomically with
+  // lyrics so a song switch never mixes metadata from two Songs.
+  const [songSections, setSongSections] = useState<SongSection[] | null>(null);
+  // Song Section Mode preference (session-only React state): off by default,
+  // not persisted across reloads, not reset on Song switches — suspended and
+  // disabled for Songs without sections, resumed on a later section-capable Song.
+  const [sectionMode, setSectionMode] = useState(false);
 
   const [pollingSongId, setPollingSongId] = useState<string | null>(null);
   // Catalog card whose import POST is in flight (CTA spinner, #59).
@@ -152,6 +161,13 @@ export default function HomePage() {
   }, []);
 
   const isPlayerReady = Boolean(songData && audioFile);
+  const sectionsAvailable = isPlayerReady && songSections !== null && songSections.length > 0;
+  const sectionModeActive = sectionMode && sectionsAvailable;
+  // Ref mirror so engine construction (which does not depend on mode state)
+  // initializes the engine with the active mode; the effect below keeps the
+  // live engine in sync when the toggle changes during playback.
+  const sectionModeActiveRef = useRef(sectionModeActive);
+  sectionModeActiveRef.current = sectionModeActive;
 
   // Effect to reset counters when song changes
   useEffect(() => {
@@ -167,6 +183,15 @@ export default function HomePage() {
       return count + (arr.length > 0 ? 1 : 0);
     }, 0);
   }, [songData]);
+
+  // Current Song Section label for the status strip + Zen Mode: source
+  // position actually played (raw beat.start, like the Zen lyric lookup).
+  // null in gaps / outside sections and whenever the mode is inactive.
+  const currentSection =
+    sectionModeActive && currentBeat && songSections
+      ? sectionAt(songSections, currentBeat.start)
+      : null;
+  const currentSectionLabel = currentSection?.label ?? null;
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioEngineRef = useRef<AudioEngine | null>(null);
@@ -233,11 +258,21 @@ export default function HomePage() {
             setIsPlaybackPending(false);
           };
 
-          // Lyrics are an immutable engine input (issue #69): known before the
-          // engine exists (the loader sets them in the same batched update as
-          // songData/audioFile, so this effect's closure already has the value
-          // belonging to the loaded Song) — no setter.
-          audioEngineRef.current = new AudioEngine(audioContextRef.current, audioBuffer, songData.segments, onBeatChange, onJump, onPlaybackStarted, lyrics);
+          // Lyrics and Song Sections are immutable engine inputs: known before
+          // the engine exists (the loader sets them in the same batched update
+          // as songData/audioFile, so this effect's closure already has the
+          // values belonging to the loaded Song) — the mode toggles live below.
+          audioEngineRef.current = new AudioEngine(
+            audioContextRef.current,
+            audioBuffer,
+            songData.segments,
+            onBeatChange,
+            onJump,
+            onPlaybackStarted,
+            lyrics,
+            songSections,
+          );
+          audioEngineRef.current.setSectionMode(sectionModeActiveRef.current);
 
           // Set initial state
           setCurrentBeat(songData.segments[0]);
@@ -268,7 +303,13 @@ export default function HomePage() {
     return () => {
       audioEngineRef.current?.stop();
     };
-  }, [audioFile, songData, lyrics]);
+  }, [audioFile, songData, lyrics, songSections]);
+
+  // Apply Song Section Mode toggles to the live engine without rebuilding it:
+  // takes effect at the next automatic jump decision.
+  useEffect(() => {
+    audioEngineRef.current?.setSectionMode(sectionModeActive);
+  }, [sectionModeActive]);
 
   // Effect to fetch song data when a song is selected from the library.
   // Serverless stack (issue #22): load the Analysis JSON + audio blob directly
@@ -293,6 +334,7 @@ export default function HomePage() {
         setSongData(null);
         setAudioFile(null);
         setLyrics(null);
+        setSongSections(null);
         setCurrentBeat(null);
         setIsPlaying(false);
         setIsPlaybackPending(false);
@@ -326,6 +368,7 @@ export default function HomePage() {
         setSongData({ segments: loaded.beats });
         setAudioFile(loaded.audioFile);
         setLyrics(loaded.lyrics);
+        setSongSections(loaded.sections);
       } catch (err) {
         console.error('Error loading song from storage:', err);
         setError('Failed to load song from storage. Please try again.');
@@ -466,6 +509,11 @@ export default function HomePage() {
     }
   };
 
+  const handleToggleSectionMode = useCallback(() => {
+    if (!sectionsAvailable) return;
+    setSectionMode((prev) => !prev);
+  }, [sectionsAvailable]);
+
   const handleSeek = (progress: number) => {
     if (!audioEngineRef.current || !songData) return;
 
@@ -537,6 +585,7 @@ export default function HomePage() {
           setSongData(null);
           setAudioFile(null);
           setLyrics(null);
+          setSongSections(null);
           setCurrentBeat(null);
           setIsPlaying(false);
           setIsPlaybackPending(false);
@@ -618,21 +667,24 @@ export default function HomePage() {
               </div>
 
               {/* Status strip */}
-              <div className="mt-4 flex h-5 items-center gap-2.5 text-[13px] text-on-surface-variant">
+              <div className="mt-4 flex min-h-5 items-center gap-2.5 text-[13px] text-on-surface-variant">
                 {loadingLibrarySong ? (
                   <>
-                    <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-on-surface-variant/30 border-t-on-surface-variant" />
-                    Loading: {selectedSongName}&hellip;
+                    <div className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-on-surface-variant/30 border-t-on-surface-variant" />
+                    <span className="min-w-0 truncate">Loading: {selectedSongName}&hellip;</span>
                   </>
                 ) : currentBeat && isPlayerReady ? (
                   <>
-                    {isPlaying && <span className="live-dot" aria-hidden="true" />}
-                    {isPlaying
-                      ? `Remixing — beat ${currentBeat.id} · cluster ${currentBeat.cluster} · jump ${totalJumps} of ∞`
-                      : `Paused — beat ${currentBeat.id} · cluster ${currentBeat.cluster}`}
+                    {isPlaying && <span className="live-dot shrink-0" aria-hidden="true" />}
+                    <span className="min-w-0 truncate">
+                      {isPlaying
+                        ? `Remixing — beat ${currentBeat.id} · cluster ${currentBeat.cluster} · jump ${totalJumps} of ∞`
+                        : `Paused — beat ${currentBeat.id} · cluster ${currentBeat.cluster}`}
+                      {currentSectionLabel !== null ? ` · section ${currentSectionLabel}` : ''}
+                    </span>
                   </>
                 ) : (
-                  'Select a song from the library to begin'
+                  <span className="min-w-0 truncate">Select a song from the library to begin</span>
                 )}
               </div>
 
@@ -646,6 +698,9 @@ export default function HomePage() {
                 onJumpProbabilityChange={handleJumpProbabilityChange}
                 onEnterZen={() => setZenActive(true)}
                 zenAvailable={isPlaying}
+                sectionMode={sectionModeActive}
+                sectionModeAvailable={sectionsAvailable}
+                onToggleSectionMode={handleToggleSectionMode}
               />
             </div>
 
@@ -768,6 +823,7 @@ export default function HomePage() {
           jumpEpoch={jumpEpoch}
           beatPlayCounts={beatPlayCounts}
           lyrics={lyrics}
+          currentSectionLabel={currentSectionLabel}
           isPlaying={isPlaying}
           onTogglePlayback={handlePlayPause}
           onJumpToBeat={handleZenJumpToBeat}
