@@ -1,5 +1,5 @@
 
-import { Beat, JumpEvent } from './types';
+import { Beat, JumpEvent, SongSection } from './types';
 import { LyricLine } from './lrc';
 
 export const createAudioBuffer = async (file: File, audioContext: AudioContext): Promise<AudioBuffer> => {
@@ -79,6 +79,11 @@ export class AudioEngine {
   private entryWindowMs = 500;
   private exitWindowMs = 500;
   private timelineOffsetSec = 0;
+  // Song Section Mode: immutable section data, toggleable live via
+  // setSectionMode. Empty arrays mean no usable section data (mode disabled).
+  private sectionStarts: number[] = [];
+  private sectionEnds: number[] = [];
+  private sectionMode = false;
 
   constructor(
     audioContext: AudioContext,
@@ -87,7 +92,8 @@ export class AudioEngine {
     onBeatChange: (beat: Beat) => void,
     onJump: (jump: JumpEvent) => void,
     onPlaybackStarted?: () => void,
-    lyrics: LyricLine[] | null = null
+    lyrics: LyricLine[] | null = null,
+    sections: SongSection[] | null = null
   ) {
     this.audioContext = audioContext;
     this.audioBuffer = audioBuffer;
@@ -100,39 +106,64 @@ export class AudioEngine {
     this.mainGain.connect(this.audioContext.destination);
     this.epochGain = this.audioContext.createGain();
     this.epochGain.connect(this.mainGain);
-    this.prepareLyricAlignment();
+    this.prepareAlignment(sections);
   }
 
   /**
-   * Precompute every lyric-alignment constant once at construction (issue #69
-   * spec Part 1): sorted line times, the LRC's own estimate of line duration
-   * (median consecutive gap, capped at 8 s so a sparse LRC cannot
-   * blanket-cover the song), the beat-scaled entry window (a fixed 0.5 s is
-   * narrower than the beat grid on slow worship songs and would starve half
-   * the Line Boundaries as landings), the fixed 0.5 s exit window, and the
-   * leading-silence offset δ between the worker's trimmed timeline and the
-   * original recording the LRC timestamps live on. Line times are compared
-   * against beats as `beat.start + δ`. All lookups later are binary searches
-   * — O(log n), no allocation, safe inside the 25 ms scheduling loop.
-   * `lyrics === null` (uploads, LRC failures) short-circuits: no predicates,
-   * no offset scan, behavior identical to a lyric-less engine.
+   * Precompute every alignment constant once at construction (issue #69
+   * spec Part 1, extended by Song Section Mode): sorted lyric line times, the
+   * LRC's own estimate of line duration (median consecutive gap, capped at
+   * 8 s so a sparse LRC cannot blanket-cover the song), the beat-scaled entry
+   * window (a fixed 0.5 s is narrower than the beat grid on slow worship
+   * songs and would starve half the Line Boundaries as landings), the fixed
+   * 0.5 s exit window, and the leading-silence offset δ between the worker's
+   * trimmed timeline and the original recording the LRC/section timestamps
+   * live on. Line/section times are compared against beats as
+   * `beat.start + δ`. All lookups later are binary searches — O(log n), no
+   * allocation, safe inside the 25 ms scheduling loop.
+   * When neither valid lyrics nor valid sections exist (uploads, LRC
+   * failures), everything short-circuits: no predicates, no offset scan,
+   * behavior identical to a lyric-less, section-less engine.
    */
-  private prepareLyricAlignment(): void {
-    if (!this.lyrics || this.lyrics.length < 2) {
+  private prepareAlignment(rawSections: SongSection[] | null): void {
+    // Lyrics: unchanged validity bar (≥2 timestamped lines).
+    if (this.lyrics && this.lyrics.length >= 2) {
+      this.lineTimes = this.lyrics.map(l => l.time);
+      const gaps: number[] = [];
+      for (let i = 1; i < this.lineTimes.length; i++) {
+        gaps.push(this.lineTimes[i] - this.lineTimes[i - 1]);
+      }
+      gaps.sort((a, b) => a - b);
+      const gapMid = gaps.length >> 1;
+      const medianLineGap = gaps.length % 2 ? gaps[gapMid] : (gaps[gapMid - 1] + gaps[gapMid]) / 2;
+      // Both in seconds: the 8 s cap keeps a sparse LRC (few section-marker
+      // lines, huge gaps) from blanket-covering the whole song.
+      this.lineExtent = Math.min(medianLineGap, 8);
+    } else {
       this.lyrics = null;
+    }
+
+    // Song Sections: normalize to finite entries with end > start; build the
+    // sorted boundary arrays. Malformed/empty sections behave as absent.
+    if (rawSections && rawSections.length > 0) {
+      const starts: number[] = [];
+      const ends: number[] = [];
+      for (const section of rawSections) {
+        const { start, end } = section;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+        starts.push(start);
+        ends.push(end);
+      }
+      if (starts.length > 0) {
+        this.sectionStarts = starts.sort((a, b) => a - b);
+        this.sectionEnds = ends.sort((a, b) => a - b);
+      }
+    }
+
+    if (this.lyrics === null && this.sectionStarts.length === 0) {
       return;
     }
-    this.lineTimes = this.lyrics.map(l => l.time);
-    const gaps: number[] = [];
-    for (let i = 1; i < this.lineTimes.length; i++) {
-      gaps.push(this.lineTimes[i] - this.lineTimes[i - 1]);
-    }
-    gaps.sort((a, b) => a - b);
-    const gapMid = gaps.length >> 1;
-    const medianLineGap = gaps.length % 2 ? gaps[gapMid] : (gaps[gapMid - 1] + gaps[gapMid]) / 2;
-    // Both in seconds: the 8 s cap keeps a sparse LRC (few section-marker
-    // lines, huge gaps) from blanket-covering the whole song.
-    this.lineExtent = Math.min(medianLineGap, 8);
+
     const durations = this.beats.map(b => b.duration).sort((a, b) => a - b);
     const durMid = durations.length >> 1;
     const medianBeatDuration = durations.length % 2
@@ -141,8 +172,17 @@ export class AudioEngine {
     this.entryWindowMs = Math.max(500, 1000 * medianBeatDuration);
     this.timelineOffsetSec = estimateLeadingSilenceOffset(this.audioBuffer);
     if (process.env.NODE_ENV !== 'production') {
-      console.log(`[lyric-align] leading-silence offset δ = ${(this.timelineOffsetSec * 1000).toFixed(1)} ms`);
+      console.log(`[align] leading-silence offset δ = ${(this.timelineOffsetSec * 1000).toFixed(1)} ms`);
     }
+  }
+
+  /**
+   * Enable/disable Song Section Mode live (no rebuild, no state reset). Takes
+   * effect at the next automatic jump decision; already scheduled beats and a
+   * decided jump are not cancelled. Enabling with no valid sections is a no-op.
+   */
+  public setSectionMode(enabled: boolean): void {
+    this.sectionMode = enabled && this.sectionStarts.length > 0 && this.sectionEnds.length > 0;
   }
 
   /**
@@ -595,6 +635,54 @@ export class AudioEngine {
     return i !== -1 && t <= this.lineTimes[i] + exitSec;
   }
 
+  /**
+   * Song Section Mode entry predicate: a landing beat with source start `bs`
+   * is section-clean iff `bs + δ` lies at or just before a section start —
+   * first section start `s >= t` exists and `s − t <= entryWindow`. A
+   * just-after landing is rejected. No coverage exemption: in section mode,
+   * every landing must sit in a section entry window.
+   */
+  private isSectionEntryClean(bs: number): boolean {
+    const t = bs + this.timelineOffsetSec;
+    const entrySec = this.entryWindowMs / 1000;
+    let lo = 0;
+    let hi = this.sectionStarts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.sectionStarts[mid] < t) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo < this.sectionStarts.length && this.sectionStarts[lo] - t <= entrySec;
+  }
+
+  /**
+   * Song Section Mode exit predicate: a cut moment `m` (a beat's
+   * `start + duration`) is section-clean iff `m + δ` sits symmetrically and
+   * inclusively within the fixed exit window of some section end. No coverage
+   * exemption: every automatic cut must sit near a section boundary.
+   */
+  private isSectionExitClean(m: number): boolean {
+    const t = m + this.timelineOffsetSec;
+    const exitSec = this.exitWindowMs / 1000;
+    // First section end AT OR AFTER t − exitSec (lower bound): the earliest
+    // end that could satisfy |t − e| ≤ exit.
+    const target = t - exitSec;
+    let lo = 0;
+    let hi = this.sectionEnds.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.sectionEnds[mid] < target) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo < this.sectionEnds.length && this.sectionEnds[lo] <= t + exitSec;
+  }
+
   private getJumpCandidate(beat: Beat): Beat | null {
     if (!beat.jump_candidates || beat.jump_candidates.length === 0) {
       console.log(`No jump candidates available for beat ${beat.id}.`);
@@ -605,8 +693,13 @@ export class AudioEngine {
 
     // Exit gate first (issue #69 Part 3): if this attempt's own exit cuts
     // mid-line, suppress before the roulette — no random draw is consumed and
-    // the caller's fall-through keeps beatsSinceLastJump counting.
-    if (!this.isExitClean(beat.start + beat.duration)) {
+    // the caller's fall-through keeps beatsSinceLastJump counting. In Song
+    // Section Mode the exit gate is the section-end predicate instead.
+    const exitMoment = beat.start + beat.duration;
+    const exitClean = this.sectionMode
+      ? this.isSectionExitClean(exitMoment)
+      : this.isExitClean(exitMoment);
+    if (!exitClean) {
       return null;
     }
 
@@ -616,8 +709,11 @@ export class AudioEngine {
       const candidateIndex = this.beats.indexOf(candidateBeat);
       if (Math.abs(candidateIndex - currentIndex) < 16) return false;
       // Lyric alignment: the landing must start at/just-before a Line
-      // Boundary (or be instrumental). Unfiltered when lyrics are null.
-      return this.isEntryClean(candidateBeat.start);
+      // Boundary (or be instrumental). Unfiltered when lyrics are null. In
+      // Song Section Mode the section-start predicate replaces lyric alignment.
+      return this.sectionMode
+        ? this.isSectionEntryClean(candidateBeat.start)
+        : this.isEntryClean(candidateBeat.start);
     });
 
     if (validCandidates.length === 0) {

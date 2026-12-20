@@ -175,7 +175,11 @@ export function line(time, text = 'line') {
   return { time, text };
 }
 
-export function makeEngine({ beats, lyrics = null, buffer, randoms = [] }) {
+export function section(label, start, end) {
+  return { label, start, end };
+}
+
+export function makeEngine({ beats, lyrics = null, sections = null, sectionMode = false, buffer, randoms = [] }) {
   resetClock();
   setRandomScript(randoms);
   const ctx = new FakeAudioContext();
@@ -187,8 +191,10 @@ export function makeEngine({ beats, lyrics = null, buffer, randoms = [] }) {
     (b) => events.beats.push(b),
     (j) => events.jumps.push(j),
     undefined,
-    lyrics
+    lyrics,
+    sections
   );
+  engine.setSectionMode(sectionMode);
   return { engine, ctx, events };
 }
 
@@ -210,3 +216,17 @@ const audioUrl = pathToFileURL(file).href;
 const mod = await import(audioUrl);
 export const AudioEngine = mod.AudioEngine;
 export const estimateLeadingSilenceOffset = mod.estimateLeadingSilenceOffset;
+
+const sectionsSource = readFileSync(path.join(frontend, 'src/lib/sections.ts'), 'utf8');
+const sectionsOut = ts.transpileModule(sectionsSource, {
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2021,
+    esModuleInterop: true,
+  },
+});
+const sectionsFile = path.join(dir, 'sections.js');
+writeFileSync(sectionsFile, sectionsOut.outputText);
+const sectionsMod = await import(pathToFileURL(sectionsFile).href);
+export const parseSongSections = sectionsMod.parseSongSections;
+export const sectionAt = sectionsMod.sectionAt;

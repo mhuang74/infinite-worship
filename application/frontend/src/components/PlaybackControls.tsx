@@ -16,6 +16,11 @@ interface PlaybackControlsProps {
   onEnterZen?: () => void;
   /** True only when playback is actually running. */
   zenAvailable?: boolean;
+  /** Song Section Mode active state (presses/releases the toggle). */
+  sectionMode: boolean;
+  /** True when the loaded Song has usable Song Sections. */
+  sectionModeAvailable: boolean;
+  onToggleSectionMode: () => void;
 }
 
 const IconPlay = () => (
@@ -52,6 +57,9 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
   onJumpProbabilityChange,
   onEnterZen,
   zenAvailable = false,
+  sectionMode,
+  sectionModeAvailable,
+  onToggleSectionMode,
 }) => {
   const allowedValues = React.useMemo(() => Array.from({ length: 8 }, (_, i) => 0.15 + i * 0.10), []);
   const snapToAllowed = React.useCallback((v: number) => {
@@ -141,6 +149,23 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
       >
         <span className="sr-only">Enter zen mode</span>
         <IconExpand />
+      </button>
+
+      {/* Song Section Mode toggle: automatic jumps only at Song Section
+          transitions. Disabled for Songs without section data. */}
+      <button
+        type="button"
+        onClick={onToggleSectionMode}
+        disabled={!sectionModeAvailable}
+        aria-pressed={sectionMode}
+        title={sectionModeAvailable ? 'Jumps only at song section transitions' : 'This song has no section data'}
+        className={`h-11 flex-none rounded-full border px-4 text-[13px] font-semibold transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${
+          sectionMode
+            ? 'border-gold-foreground bg-gold-foreground/[0.08] text-gold-foreground'
+            : 'border-outline text-on-surface-variant hover:bg-on-surface/10'
+        }`}
+      >
+        Song Section Mode
       </button>
 
       {/* Unified remix-probability slider on all viewports (spec §5.2); the

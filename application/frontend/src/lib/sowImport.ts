@@ -7,6 +7,7 @@ import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { SOW_CATALOG_BPM_BAND } from '@/lib/catalogBand';
 import { MAX_DURATION_SECONDS } from '@/lib/sowCatalog';
 import { getR2Config, r2HeadObject } from '@/lib/r2';
+import { parseSongSections } from '@/lib/sections';
 
 /**
  * Server-only mechanics of the SOW Song Catalog import (#55 resolution, #59):
@@ -55,6 +56,8 @@ export interface SowRecording {
   /** First 12 chars of content_hash — the SOW R2 directory prefix. */
   hash_prefix: string;
   duration_seconds: number | null;
+  /** SOW Recording's timed sections JSON text; null/malformed degrades to NULL. */
+  sections: string | null;
 }
 
 const IMPORT_SONG_ID_PREFIX = 'imp_';
@@ -74,7 +77,7 @@ const IMPORT_SONG_ID_PREFIX = 'imp_';
 const PICK_SQL = `
   SELECT DISTINCT ON (s.id)
     s.id AS sow_song_id, s.title,
-    r.content_hash, r.hash_prefix, r.duration_seconds
+    r.content_hash, r.hash_prefix, r.duration_seconds, r.sections
   FROM recordings r
   JOIN songs s ON s.id = r.song_id
   WHERE s.deleted_at IS NULL
@@ -280,11 +283,14 @@ export async function insertImportRow(
   const analysisUrl = publicBase
     ? `${publicBase}/analysis/${recording.content_hash}.json`
     : null;
+  // Malformed or missing SOW sections never fail an Import: store NULL and
+  // Song Section Mode simply stays unavailable for this Song.
+  const sections = parseSongSections(recording.sections);
   await getIwDb().query(
     `INSERT INTO songs
        (song_id, title, duration, status, audio_url, analysis_url,
-        source, sow_recording_id, content_hash, lyrics_url)
-     VALUES ($1, $2, $3, $4, $5, $6, 'sow', $7, $7, $8)
+        source, sow_recording_id, content_hash, lyrics_url, sections)
+     VALUES ($1, $2, $3, $4, $5, $6, 'sow', $7, $7, $8, $9::jsonb)
      ON CONFLICT (song_id) DO NOTHING`,
     [
       songId,
@@ -295,6 +301,7 @@ export async function insertImportRow(
       status === 'ready' ? analysisUrl : null,
       recording.content_hash,
       lyricsUrl,
+      sections === null ? null : JSON.stringify(sections),
     ],
   );
 }
