@@ -208,12 +208,11 @@ export class AudioEngine {
   // Lyric alignment (issue #69): immutable, precomputed at construction; null
   // short-circuits every predicate so uploads behave exactly as before.
   private lyricAlignment: LyricAlignment | null = null;
-  // Song Section Mode: immutable section data, toggleable live via
-  // setSectionMode. Empty arrays mean no usable section data (mode disabled).
+  // Song Section preference: immutable section data. Empty arrays mean no
+  // usable section data.
   private sections: SongSection[] = [];
   private sectionTypeKeys: string[] = [];
   private beatSectionIndex: number[] = [];
-  private sectionMode = false;
 
   constructor(
     audioContext: AudioContext,
@@ -240,7 +239,7 @@ export class AudioEngine {
 
   /**
    * Precompute every alignment constant once at construction (issue #69
-   * spec Part 1, extended by Song Section Mode): the leading-silence offset δ
+   * spec Part 1, extended by Song Section preference): the leading-silence offset δ
    * between the worker's trimmed timeline and the original recording the
    * LRC/section timestamps live on, the lyric alignment constants (line
    * times, line extent, entry/exit windows; see `buildLyricAlignment`), and
@@ -288,15 +287,6 @@ export class AudioEngine {
             const s = sectionAt(this.sections, b.start + deltaSec);
             return s ? this.sections.indexOf(s) : -1;
           });
-  }
-
-  /**
-   * Enable/disable Song Section Mode live (no rebuild, no state reset). Takes
-   * effect at the next automatic jump decision; already scheduled beats and a
-   * decided jump are not cancelled. Enabling with no valid sections is a no-op.
-   */
-  public setSectionMode(enabled: boolean): void {
-    this.sectionMode = enabled && this.sections.length > 0;
   }
 
   /**
@@ -670,13 +660,10 @@ export class AudioEngine {
 
     // Exit gate (issue #69 Part 3): if this attempt's own exit cuts mid-line,
     // suppress before the roulette — no random draw is consumed and the
-    // caller's fall-through keeps beatsSinceLastJump counting. Song Section
-    // Mode bypasses lyric alignment entirely: exits are unrestricted.
-    if (!this.sectionMode) {
+    // caller's fall-through keeps beatsSinceLastJump counting.
+    if (this.lyricAlignment !== null) {
       const exitMoment = beat.start + beat.duration;
-      const exitClean =
-        this.lyricAlignment === null || isLyricExitClean(this.lyricAlignment, exitMoment);
-      if (!exitClean) {
+      if (!isLyricExitClean(this.lyricAlignment, exitMoment)) {
         return null;
       }
     }
@@ -687,11 +674,8 @@ export class AudioEngine {
       const candidateIndex = this.beats.indexOf(candidateBeat);
       if (Math.abs(candidateIndex - currentIndex) < 16) return false;
       // Lyric alignment: the landing must start at/just-before a Line
-      // Boundary (or be instrumental). Unfiltered when lyrics are null. Song
-      // Section Mode bypasses lyric alignment: landings are unrestricted and
-      // section preference acts on the roulette weights below.
+      // Boundary (or be instrumental). Unfiltered when lyrics are null.
       return (
-        this.sectionMode ||
         this.lyricAlignment === null ||
         isLyricEntryClean(this.lyricAlignment, candidateBeat.start)
       );
@@ -702,18 +686,18 @@ export class AudioEngine {
       return null;
     }
 
-    const fromSection = this.sectionMode ? (this.beatSectionIndex[currentIndex] ?? -1) : -1;
+    const fromSection = this.beatSectionIndex[currentIndex] ?? -1;
     const fromTypeKey = fromSection !== -1 ? this.sectionTypeKeys[fromSection] ?? '' : '';
 
     // Assign weights: higher weight for earlier beats (lower index); Song
-    // Section Mode multiplies by a preference factor — same Song Section
+    // Section preference multiplies by a preference factor — same Song Section
     // occurrence ×20, different Song Section of the same Section Type ×5,
     // otherwise ×1 (different type or a beat outside every section).
     const candidatesWithWeights = validCandidates.map(beatId => {
       const candidateBeat = this.beats.find(b => b.id === beatId)!;
       const candidateIndex = this.beats.indexOf(candidateBeat);
       let weight = this.beats.length - candidateIndex; // Higher for lower index
-      if (this.sectionMode && fromSection !== -1) {
+      if (fromSection !== -1) {
         const toSection = this.beatSectionIndex[candidateIndex] ?? -1;
         if (toSection === fromSection) {
           weight *= SAME_SECTION_WEIGHT;

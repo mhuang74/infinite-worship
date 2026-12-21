@@ -1,13 +1,13 @@
 /**
- * Song Section Mode tests.
+ * Song Section preference tests.
  *
  * Song Sections arrive as an immutable constructor parameter (parallel to
- * lyrics); Song Section Mode is toggled live via `setSectionMode`. While
- * active, automatic jumps may leave and land anywhere in the Song — lyric
- * alignment is bypassed — and each landing candidate's selection weight is
- * multiplied ×20 when it stays in the same Song Section occurrence, ×5 when it
- * lands in a different Song Section of the same normalized Section Type, and
- * ×1 otherwise (different type or outside every section).
+ * lyrics). Automatic jumps always require a lyric-clean exit and landing when
+ * the Song has usable Lyrics; with usable Song Sections, each landing
+ * candidate's selection weight is multiplied ×20 when it stays in the same
+ * Song Section occurrence, ×5 when it lands in a different Song Section of the
+ * same normalized Section Type, and ×1 otherwise (different type or outside
+ * every section). Songs without Lyrics remain unrestricted.
  *
  * Every engine scenario runs the REAL engine through the harness: scripted
  * Math.random (strict queue — unexpected draws throw), manually advanceable
@@ -41,7 +41,6 @@ function attempt({
   candidateIds,
   sections = null,
   lyrics = null,
-  sectionMode = true,
   beatDuration = 0.5,
   beatCount = 96,
   buffer,
@@ -54,7 +53,6 @@ function attempt({
     beats,
     lyrics,
     sections,
-    sectionMode,
     buffer,
     randoms,
   });
@@ -138,36 +136,10 @@ function attempt({
   assert.equal(sectionType('1'), '1');
 }
 
-// --- Mode off + sections present: identical to no-section baseline ----------
-
-{
-  const run = (sections) => {
-    const beats = standardBeats();
-    beats[7] = beat(7, 3.5, 0.5, [40, 44]);
-    resetDrawCount();
-    const { engine, ctx, events } = makeEngine({
-      beats,
-      sections,
-      sectionMode: false,
-      randoms: [0, 0.9], // gate pass; roulette picks the second candidate
-    });
-    engine.play();
-    pumpUntil(() => events.jumps.length > 0 || ctx.sources.length >= 96);
-    return { sources: JSON.parse(JSON.stringify(ctx.sources)), jumps: events.jumps, draws: drawsConsumed() };
-  };
-  const baseline = run(null);
-  const withSections = run([section('verse', 0, 30), section('chorus', 30, 100)]);
-  assert.deepEqual(withSections.sources, baseline.sources);
-  assert.deepEqual(withSections.jumps, baseline.jumps);
-  assert.equal(withSections.draws, baseline.draws);
-  assert.equal(baseline.jumps[0].to.id, 44);
-}
-
-// --- Exits and entries are unrestricted anywhere in the Song ----------------
+// --- Lyric-less Songs: exits and entries remain unrestricted ----------------
 // 96 beats at 0.5 s: attempt beat 10 starts at 5.0 and exits at 5.5 (mid-verse
-// 0–15); candidate beat 45 starts at 22.5 (mid-chorus 20–35). Under the old
-// boundary gates this fired zero jumps; now it lands anywhere with a weight
-// preference only.
+// 0–15); candidate beat 45 starts at 22.5 (mid-chorus 20–35). With no Lyrics
+// there are no boundary gates — the landing is governed by weights only.
 
 {
   const sections = [section('verse', 0, 15), section('chorus', 20, 35)];
@@ -251,48 +223,55 @@ function attempt({
   assert.equal(t.events.jumps[0].to.id, 23);
 }
 
-// --- Section mode bypasses lyric alignment; runtime toggle on one engine ----
-// Sections: A [5, 10.5], B [20, 32], C [50, 60]. Lyrics [12, 40, 42]: median
-// gap 15 → lineExtent capped at 8 s → covered spans
-// [11.5, 20] ∪ [39.5, 48] ∪ [41.5, 50].
-//  - Attempt beat 20 (exit 10.5; candidate beat 40 at start 20.0 is
-//    lyric-covered by line 12's tail and not near a line boundary): mode on
-//    bypasses lyric alignment, so it fires (2 draws: gate + roulette).
-//  - Attempt beat 63 (exit 32; candidate beat 100 at start 50.0 is
-//    lyric-covered by line 42's tail with no line ≥ 50 → rejected): after
-//    setSectionMode(false), suppressed (gate draw only; total 3 draws).
+// --- Always on: unclean exit is suppressed ---------------------------------
+// Lyrics [10, 20]: median gap 10 → lineExtent capped at 8 s. Attempt beat 21
+// (start 10.5, exit 11.0) exits inside line 10's tail, past its 0.5 s exit
+// window; clean candidate beat 40 (start 20.0) must not be reached — zero
+// jumps and exactly one gate draw (no roulette draw).
 
 {
-  const sections = [section('A', 5, 10.5), section('B', 20, 32), section('C', 50, 60)];
+  const lyrics = [line(10), line(20)];
+  const t = attempt({ attemptIndex: 21, candidateIds: [40], lyrics, randoms: [0] });
+  t.run();
+  assert.equal(t.events.jumps.length, 0);
+  assert.equal(drawsConsumed(), 1, 'suppressed exit must consume only the gate draw');
+}
+
+// --- Always on: unclean landing is suppressed ------------------------------
+// Lyrics [12, 40, 42]: median gap 15 → lineExtent capped at 8 s → covered
+// spans [11.5, 20] ∪ [39.5, 48] ∪ [41.5, 50]. Attempt beat 20 (start 10.0,
+// exit 10.5) is uncovered/clean; candidate beat 40 (start 20.0) is covered by
+// line 12's tail and not near a Line Boundary → rejected before the roulette:
+// zero jumps, one gate draw.
+
+{
   const lyrics = [line(12), line(40), line(42)];
-  const beats = standardBeats({ count: 200 });
-  beats[20] = beat(20, 10.0, 0.5, [40]);
-  beats[63] = beat(63, 31.5, 0.5, [100]);
+  const t = attempt({ attemptIndex: 20, candidateIds: [40], lyrics, randoms: [0] });
+  t.run();
+  assert.equal(t.events.jumps.length, 0);
+  assert.equal(drawsConsumed(), 1, 'filtered landing must consume only the gate draw');
+}
 
-  resetDrawCount();
-  const { engine, ctx, events } = makeEngine({
-    beats,
-    lyrics,
+// --- Clean lyric ends still jump and weight by Section ----------------------
+// Sections: Verse [0, 15], Chorus [20, 35]. Lyrics [4, 11.5, 23.5], 200 beats
+// of 0.5 s. Attempt beat 7 (start 3.5, exit 4.0 at line 4 — clean) with clean
+// landings beat 23 (start 11.5, Verse, 177 × 20 = 3540) and beat 47 (start
+// 23.5, Chorus, 153 × 1 = 153). Roulette draw 0.5 picks beat 23.
+
+{
+  const sections = [section('Verse', 0, 15), section('Chorus', 20, 35)];
+  const lyrics = [line(4), line(11.5), line(23.5)];
+  const t = attempt({
+    attemptIndex: 7,
+    candidateIds: [23, 47],
     sections,
-    sectionMode: true,
-    randoms: [0, 0, 0], // attempt 1: gate + roulette; attempt 2 (mode off): gate only
+    lyrics,
+    beatCount: 200,
+    randoms: [0, 0.5],
   });
-  engine.play();
-
-  // Mode on: the attempt fires despite lyric alignment.
-  pumpUntil(() => events.jumps.length > 0);
-  assert.equal(events.jumps.length, 1, 'section-mode attempt must fire despite lyric alignment');
-  assert.equal(events.jumps[0].from.id, 20);
-  assert.equal(events.jumps[0].to.id, 40);
-  assert.equal(drawsConsumed(), 2);
-
-  // Runtime toggle on the SAME engine/setup: no rebuild, no restart. The next
-  // attempt is now judged by lyric alignment and suppressed.
-  engine.setSectionMode(false);
-  pumpUntil(() => events.jumps.length > 1 || events.beats.some((b) => b.id === 70));
-  assert.equal(events.jumps.length, 1, 'after setSectionMode(false) the lyric-unclean attempt must be suppressed');
-  assert.equal(drawsConsumed(), 3, 'gate of the suppressed attempt only; no roulette draw');
-  assert.ok(ctx.sources.length > 0);
+  t.run();
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 23);
 }
 
 // --- Leading-silence δ drives preference classification ---------------------
@@ -351,17 +330,15 @@ function attempt({
     beats[20] = beat(20, 10.0, 0.5, [40]);
     return beats;
   };
-  // Enabling with no valid sections is a no-op: null, empty, and malformed
-  // section arrays all leave the engine in baseline behavior.
+  // No usable sections: null, empty, and malformed section arrays all leave
+  // the engine in baseline behavior.
   for (const absent of [null, [], [section('bad', 5, 5)], [section('bad', 10, 5)]]) {
     resetDrawCount();
     const { engine, ctx, events } = makeEngine({
       beats: makeBeats(),
       sections: absent,
-      sectionMode: true,
       randoms: [0, 0],
     });
-    engine.setSectionMode(true);
     engine.play();
     pumpUntil(() => events.jumps.length > 0 || ctx.sources.length >= 96);
     assert.equal(events.jumps.length, 1, `no-op enable for sections=${JSON.stringify(absent)}`);
@@ -369,21 +346,21 @@ function attempt({
   }
 }
 
-// --- User-initiated jumps remain unrestricted in section mode ---------------
+// --- User-initiated jumps remain unrestricted -------------------------------
 
 {
   const sections = [section('verse', 10, 20)];
   const beats = standardBeats();
 
   // jumpToBeat: beat 50 (start 25.0) is not near any section boundary.
-  const { engine, events } = makeEngine({ beats, sections, sectionMode: true, randoms: [] });
+  const { engine, events } = makeEngine({ beats, sections, randoms: [] });
   engine.play();
   engine.jumpToBeat(beats[50]);
   assert.equal(events.jumps.length, 1);
   assert.equal(events.jumps[0].to.id, 50);
 
   // seekToTime: same exemption — the user chose the destination.
-  const { engine: e2, events: ev2 } = makeEngine({ beats, sections, sectionMode: true, randoms: [] });
+  const { engine: e2, events: ev2 } = makeEngine({ beats, sections, randoms: [] });
   e2.play();
   e2.seekToTime(25.3);
   assert.equal(ev2.beats[ev2.beats.length - 1].id, 50);

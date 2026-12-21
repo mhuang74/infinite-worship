@@ -179,7 +179,7 @@ export function section(label, start, end) {
   return { label, start, end };
 }
 
-export function makeEngine({ beats, lyrics = null, sections = null, sectionMode = false, buffer, randoms = [] }) {
+export function makeEngine({ beats, lyrics = null, sections = null, buffer, randoms = [] }) {
   resetClock();
   setRandomScript(randoms);
   const ctx = new FakeAudioContext();
@@ -194,7 +194,6 @@ export function makeEngine({ beats, lyrics = null, sections = null, sectionMode 
     lyrics,
     sections
   );
-  engine.setSectionMode(sectionMode);
   return { engine, ctx, events };
 }
 
