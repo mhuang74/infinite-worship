@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import api from '@/lib/api';
 import FileUpload from '@/components/FileUpload';
 import Header from '@/components/Header';
@@ -16,6 +17,7 @@ import { loadSongForPlayback } from '@/lib/player';
 import type { LyricLine } from '@/lib/lrc';
 import { sectionAt } from '@/lib/sections';
 import { importSong, isPlayable, removeSong } from '@/lib/upload';
+import { addSongToLibrary, resolveSharedSong, shareUrlForSong } from '@/lib/share';
 import { formatClock } from '@/lib/format';
 import { DEPLOY_ENV_LABEL, IS_PRODUCTION_DEPLOY } from '@/lib/buildInfo';
 import type { Beat, Song, SongSection, JumpEvent } from '@/lib/types';
@@ -28,7 +30,9 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]['id'];
 
-export default function HomePage() {
+function HomePageContent() {
+  const searchParams = useSearchParams();
+  const sharedSongIdParam = searchParams.get('song')?.trim() || null;
   const [songData, setSongData] = useState<{ segments: Beat[] } | null>(null);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [error, setError] = useState('');
@@ -128,6 +132,15 @@ export default function HomePage() {
 
   const selectedSongIdRef = useRef<string | null>(null);
 
+  // Share Link (ADR-0005): `/?song=<song_id>` resolves a ready Song publicly;
+  // it is selected for playback without adding it to the visitor's Library.
+  const [sharedSong, setSharedSong] = useState<Song | null>(null);
+  const sharedSongRef = useRef<Song | null>(null);
+  const [loadingSharedSong, setLoadingSharedSong] = useState(false);
+  const [addingSharedSong, setAddingSharedSong] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareCopiedTimerRef = useRef<number | null>(null);
+
   const loadSongs = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
     try {
       if (!silent) {
@@ -143,9 +156,15 @@ export default function HomePage() {
       if (selectedSongIdRef.current) {
         const matchingSong = fetchedSongs.find((song: Song) => song.song_id === selectedSongIdRef.current);
         if (!matchingSong) {
-          selectedSongIdRef.current = null;
-          setSelectedSongId(null);
-          setSelectedSongName(null);
+          // A shared Song need not be in the Library yet: keep the selection
+          // while it is the resolved Share Link Song.
+          if (sharedSongRef.current?.song_id === selectedSongIdRef.current) {
+            setSelectedSongName(sharedSongRef.current.title);
+          } else {
+            selectedSongIdRef.current = null;
+            setSelectedSongId(null);
+            setSelectedSongName(null);
+          }
         } else {
           setSelectedSongName(matchingSong.title);
         }
@@ -307,7 +326,9 @@ export default function HomePage() {
     const loadSelectedSong = async () => {
       if (!selectedSongId) return;
 
-      const song = songs.find((s) => s.song_id === selectedSongId);
+      const song =
+        songs.find((s) => s.song_id === selectedSongId) ??
+        (sharedSong?.song_id === selectedSongId ? sharedSong : undefined);
       if (!song) {
         setError('Selected song is no longer in the library. Refresh and try again.');
         return;
@@ -366,7 +387,21 @@ export default function HomePage() {
     };
 
     loadSelectedSong();
-  }, [selectedSongId, songs]);
+  }, [selectedSongId, songs, sharedSong]);
+
+  const selectedSong = useMemo(
+    () =>
+      (selectedSongId ? songs.find((s) => s.song_id === selectedSongId) : null) ??
+      (sharedSong && sharedSong.song_id === selectedSongId ? sharedSong : null),
+    [songs, selectedSongId, sharedSong],
+  );
+  const selectedInLibrary = Boolean(
+    selectedSongId && songs.some((s) => s.song_id === selectedSongId),
+  );
+  const isSharedSelection = Boolean(
+    selectedSongId && sharedSong?.song_id === selectedSongId && !selectedInLibrary,
+  );
+  const canShare = Boolean(selectedSong && selectedSong.status === 'ready' && selectedInLibrary);
 
   const handlePlayPause = useCallback(() => {
     if (!audioEngineRef.current) return;
@@ -419,6 +454,51 @@ export default function HomePage() {
   useEffect(() => {
     loadSongs();
   }, [loadSongs]);
+
+  // Share Link resolution (ADR-0005): resolve `?song=<id>` publicly and select
+  // the Song without autoplay. Skipped if the visitor selected a different
+  // Song while the request was in flight.
+  useEffect(() => {
+    if (!sharedSongIdParam) return;
+    let cancelled = false;
+    setLoadingSharedSong(true);
+    setError('');
+    resolveSharedSong(sharedSongIdParam)
+      .then((song) => {
+        if (cancelled) return;
+        sharedSongRef.current = song;
+        setSharedSong(song);
+        if (selectedSongIdRef.current !== null && selectedSongIdRef.current !== song.song_id) {
+          return;
+        }
+        selectedSongIdRef.current = song.song_id;
+        setSelectedSongId(song.song_id);
+        setSelectedSongName(song.title);
+        setShouldAutoplay(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Error resolving shared song:', err);
+        setError(err instanceof Error ? err.message : 'Shared song not found');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSharedSong(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sharedSongIdParam]);
+
+  // Reset the "Link copied" label when the selection changes or on unmount.
+  useEffect(() => {
+    setShareCopied(false);
+    return () => {
+      if (shareCopiedTimerRef.current !== null) {
+        window.clearTimeout(shareCopiedTimerRef.current);
+        shareCopiedTimerRef.current = null;
+      }
+    };
+  }, [selectedSongId]);
 
   // Status polling (issue #23): after an upload, the Song row starts as
   // `pending` and the Worker moves it to `processing` → `ready` | `failed`.
@@ -591,6 +671,41 @@ export default function HomePage() {
     [],
   );
 
+  const handleShareSong = useCallback(async () => {
+    if (!selectedSong || !canShare) return;
+    setError('');
+    const url = shareUrlForSong(selectedSong.song_id);
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      if (shareCopiedTimerRef.current !== null) {
+        window.clearTimeout(shareCopiedTimerRef.current);
+      }
+      shareCopiedTimerRef.current = window.setTimeout(() => {
+        setShareCopied(false);
+        shareCopiedTimerRef.current = null;
+      }, 2000);
+    } catch (err) {
+      console.error('Could not copy share link:', err);
+      setError(`Could not copy link — copy it manually: ${url}`);
+    }
+  }, [selectedSong, canShare]);
+
+  const handleAddSharedSong = useCallback(async () => {
+    if (!selectedSong) return;
+    setAddingSharedSong(true);
+    setError('');
+    try {
+      await addSongToLibrary(selectedSong.song_id);
+      await loadSongs({ silent: true });
+    } catch (err) {
+      console.error('Failed to add shared song to library:', err);
+      setError(err instanceof Error ? err.message : 'Failed to add song to your library');
+    } finally {
+      setAddingSharedSong(false);
+    }
+  }, [selectedSong, loadSongs]);
+
   const handlePlayRandom = useCallback(() => {
     const playable = songs.filter((s) => s.status === 'ready');
     if (playable.length === 0) {
@@ -640,6 +755,38 @@ export default function HomePage() {
                   : 'Pick a song from the library below'}
               </p>
 
+              {(isSharedSelection || canShare) && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {isSharedSelection ? (
+                    <>
+                      <span className="text-[12px] text-on-surface-variant">Shared via link</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleAddSharedSong();
+                        }}
+                        disabled={addingSharedSong}
+                        aria-label={`Add ${selectedSong?.title ?? 'song'} to my Library`}
+                        className="rounded-full border border-outline-variant/60 px-3 py-1.5 text-[12px] font-semibold text-on-surface transition-colors hover:border-gold-foreground hover:text-gold-foreground disabled:opacity-50"
+                      >
+                        {addingSharedSong ? 'Adding…' : 'Add to my Library'}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleShareSong();
+                      }}
+                      aria-label={`Share ${selectedSong?.title ?? 'song'}`}
+                      className="rounded-full border border-outline-variant/60 px-3 py-1.5 text-[12px] font-semibold text-on-surface transition-colors hover:border-gold-foreground hover:text-gold-foreground disabled:opacity-50"
+                    >
+                      {shareCopied ? 'Link copied' : 'Share'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Screen inset: waveform + jewel beat-cluster bar */}
               <div className="rounded-2xl border border-outline-variant/45 bg-surface-container-lowest p-4 hero:px-5">
                 {songData && audioFile ? (
@@ -667,10 +814,12 @@ export default function HomePage() {
 
               {/* Status strip */}
               <div className="mt-4 flex min-h-5 items-center gap-2.5 text-[13px] text-on-surface-variant">
-                {loadingLibrarySong ? (
+                {loadingLibrarySong || loadingSharedSong ? (
                   <>
                     <div className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-on-surface-variant/30 border-t-on-surface-variant" />
-                    <span className="min-w-0 truncate">Loading: {selectedSongName}&hellip;</span>
+                    <span className="min-w-0 truncate">
+                      {loadingSharedSong ? 'Loading shared song…' : `Loading: ${selectedSongName}…`}
+                    </span>
                   </>
                 ) : currentBeat && isPlayerReady ? (
                   <>
@@ -746,8 +895,12 @@ export default function HomePage() {
         </div>
 
         {/* Loading-song state: thin gold linear progress under the tab bar (§5.3) */}
-        {loadingLibrarySong && (
-          <div className="loading-bar mx-1" role="progressbar" aria-label={`Loading song: ${selectedSongName}`} />
+        {(loadingLibrarySong || loadingSharedSong) && (
+          <div
+            className="loading-bar mx-1"
+            role="progressbar"
+            aria-label={loadingSharedSong ? 'Loading shared song' : `Loading song: ${selectedSongName}`}
+          />
         )}
 
         <section className="mt-4 rounded-[20px] border border-outline-variant/45 bg-surface-container-low p-2.5 hero:p-3">
@@ -830,5 +983,13 @@ export default function HomePage() {
       )}
       </main>
     </>
+  );
+}
+
+export default function Page() {
+  return (
+    <Suspense fallback={<main className="min-h-screen w-full" />}>
+      <HomePageContent />
+    </Suspense>
   );
 }

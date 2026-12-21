@@ -33,8 +33,12 @@ An audio track plus its metadata (title, duration, status), from upload or impor
 _Avoid_: track, file, upload (as a noun)
 
 **Upload Visibility**:
-Uploaded Songs are visible only to the User who uploaded them; they are never shown to, playable by, or addable by other Users. Byte-identical uploads by different Users share one Song and its Analysis via the Content Hash, but each User's Library gains its own entry.
-_Avoid_: publishing, sharing, contributing
+Uploaded Songs are visible only to the User who uploaded them; they are never shown to, playable by, or addable by other Users, except through a Share Link: any ready Song can be played from a Share Link and explicitly added to another User's Library.
+_Avoid_: publishing, contributing
+
+**Share Link**:
+A URL that opens a ready Song for playback for any visitor, without Library membership. Opening a Share Link does not add the Song to the visitor's Library; the visitor may explicitly add it.
+_Avoid_: public song, published Song, shared library
 
 **Song ID**:
 The identity of a Song. Uploaded Songs are content-addressed: byte-identical audio is one Song regardless of filename or who uploaded it. Identical audio arriving through different sources is two Songs that share their audio-derived artifacts. Every form embeds the audio's Content Hash.
