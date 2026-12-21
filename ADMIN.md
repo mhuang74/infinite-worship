@@ -42,15 +42,36 @@ npm ci
 
 These are the same IW values used by the Vercel BFF plus the SOW catalog read-only values. `AWS_REGION` and SQS variables are not needed. Only the `SOW_CATALOG_*` SOW variables are sanctioned for this app — never use another app's `SOW_*` variables. See [`infra/README.md`](infra/README.md) (Phase 6, weekly lyrics/sections sync) for provisioning.
 
-Supply credentials in the process environment. `.env.local` is gitignored and must never be committed. On Node ≥ 20.6, load it with:
+Supply credentials in the process environment. For repeatable local runs, create `application/frontend/.env.local` (it is gitignored — never commit it; `chmod 600` is recommended) with one `KEY=value` line per variable from the table above:
+
+```sh
+# application/frontend/.env.local (placeholders — fill with real values)
+DATABASE_URL=postgresql://…
+R2_ACCOUNT_ID=…
+R2_BUCKET=infinite-worship-media
+R2_ACCESS_KEY_ID=…
+R2_SECRET_ACCESS_KEY=…
+R2_PUBLIC_BASE=https://media.yourdomain.com
+SOW_CATALOG_DATABASE_URL=postgresql://…
+SOW_CATALOG_R2_ENDPOINT_URL=https://…
+SOW_CATALOG_R2_BUCKET=…
+SOW_CATALOG_R2_ACCESS_KEY_ID=…
+SOW_CATALOG_R2_SECRET_ACCESS_KEY=…
+```
+
+Use the IW values from the main checkout's `application/frontend/.env.local` (or the Vercel BFF environment) and the SOW catalog read-only values from your shell profile (`~/.zshrc` exports) or the GitHub Actions secrets. Set `R2_ENDPOINT` instead of `R2_ACCOUNT_ID` if that is what your IW environment uses — never both.
+
+On Node ≥ 20.6, load `.env.local` with `--env-file`:
 
 ```sh
 node --env-file=.env.local scripts/sync-sow-lyrics-sections.mjs
 ```
 
-Otherwise export the variables in the shell first.
+Otherwise export the same variables in the shell first.
 
 ### Running from `application/frontend`
+
+Every command below can be prefixed with `node --env-file=.env.local` to use `application/frontend/.env.local` (e.g. `node --env-file=.env.local scripts/sync-sow-lyrics-sections.mjs --apply`).
 
 Dry run all Songs (default, no writes):
 
