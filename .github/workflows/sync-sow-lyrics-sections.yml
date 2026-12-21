@@ -1,0 +1,62 @@
+# Weekly admin sync: refreshes Lyrics and Song Sections for Songs imported
+# from the SOW Song Catalog when SOW's curated lyrics.lrc or recordings.sections
+# changed since Import. Runs application/frontend/scripts/sync-sow-lyrics-sections.mjs
+# with --apply --json; audio, Analysis, and Song status are never touched.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions);
+# these are the same values already set in Vercel for the BFF (infra/README.md
+# Phase 6), plus the SOW catalog read-only credentials:
+#   DATABASE_URL                       IW Neon URI
+#   R2_ENDPOINT or R2_ACCOUNT_ID       IW R2 endpoint (set one)
+#   R2_BUCKET                          IW media bucket (infinite-worship-media)
+#   R2_ACCESS_KEY_ID                   IW R2 token access key
+#   R2_SECRET_ACCESS_KEY               IW R2 token secret
+#   R2_PUBLIC_BASE                     IW media custom domain
+#   SOW_CATALOG_DATABASE_URL           SOW catalog read-role Neon URI
+#   SOW_CATALOG_R2_ENDPOINT_URL        SOW catalog R2 endpoint
+#   SOW_CATALOG_R2_BUCKET              SOW catalog bucket
+#   SOW_CATALOG_R2_ACCESS_KEY_ID       SOW catalog read-only access key
+#   SOW_CATALOG_R2_SECRET_ACCESS_KEY   SOW catalog read-only secret
+name: sync-sow-lyrics-sections
+
+on:
+  schedule:
+    - cron: '17 4 * * 1' # weekly, Monday 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: application/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: application/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync Lyrics and Song Sections from SOW
+        run: node scripts/sync-sow-lyrics-sections.mjs --apply --json
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_BASE: ${{ secrets.R2_PUBLIC_BASE }}
+          SOW_CATALOG_DATABASE_URL: ${{ secrets.SOW_CATALOG_DATABASE_URL }}
+          SOW_CATALOG_R2_ENDPOINT_URL: ${{ secrets.SOW_CATALOG_R2_ENDPOINT_URL }}
+          SOW_CATALOG_R2_BUCKET: ${{ secrets.SOW_CATALOG_R2_BUCKET }}
+          SOW_CATALOG_R2_ACCESS_KEY_ID: ${{ secrets.SOW_CATALOG_R2_ACCESS_KEY_ID }}
+          SOW_CATALOG_R2_SECRET_ACCESS_KEY: ${{ secrets.SOW_CATALOG_R2_SECRET_ACCESS_KEY }}
