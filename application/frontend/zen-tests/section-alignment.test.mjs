@@ -3,10 +3,11 @@
  *
  * Song Sections arrive as an immutable constructor parameter (parallel to
  * lyrics); Song Section Mode is toggled live via `setSectionMode`. While
- * active, an automatic jump's cut must sit within 0.5 s of a section end and
- * its landing within the beat-scaled entry window at/before a section start
- * (plus the leading-silence offset δ) — replacing lyric alignment entirely,
- * with no lyric-style coverage exemptions.
+ * active, automatic jumps may leave and land anywhere in the Song — lyric
+ * alignment is bypassed — and each landing candidate's selection weight is
+ * multiplied ×20 when it stays in the same Song Section occurrence, ×5 when it
+ * lands in a different Song Section of the same normalized Section Type, and
+ * ×1 otherwise (different type or outside every section).
  *
  * Every engine scenario runs the REAL engine through the harness: scripted
  * Math.random (strict queue — unexpected draws throw), manually advanceable
@@ -26,13 +27,14 @@ import {
   resetDrawCount,
   parseSongSections,
   sectionAt,
+  sectionType,
 } from './engine-harness.mjs';
 
 /**
  * One automatic-jump attempt through the real engine. The attempt beat is
  * the only one with jump candidates; script [gate, roulette] with 0.0 gate
- * (always passes) and 0.0 roulette (first valid candidate wins). An extra
- * draw throws.
+ * (always passes) and a roulette draw selecting the weighted candidate. An
+ * extra draw throws.
  */
 function attempt({
   attemptIndex,
@@ -43,6 +45,7 @@ function attempt({
   beatDuration = 0.5,
   beatCount = 96,
   buffer,
+  randoms = [0, 0],
 }) {
   const beats = standardBeats({ count: beatCount, duration: beatDuration });
   beats[attemptIndex] = beat(attemptIndex, attemptIndex * beatDuration, beatDuration, candidateIds);
@@ -53,7 +56,7 @@ function attempt({
     sections,
     sectionMode,
     buffer,
-    randoms: [0, 0],
+    randoms,
   });
   engine.play();
   return {
@@ -116,6 +119,25 @@ function attempt({
   assert.equal(sectionAt(sections, 35), null);
 }
 
+// --- sectionType normalization (pure helper) --------------------------------
+
+{
+  assert.equal(sectionType('Verse 1'), 'verse');
+  assert.equal(sectionType('verse1'), 'verse');
+  assert.equal(sectionType('Verse 2'), 'verse');
+  assert.equal(sectionType('verse2'), 'verse');
+  assert.equal(sectionType('bridge 1'), 'bridge');
+  assert.equal(sectionType('bridge 2'), 'bridge');
+  assert.equal(sectionType('pre-chorus'), 'prechorus');
+  assert.equal(sectionType('Pre Chorus'), 'prechorus');
+  assert.equal(sectionType('pre_chorus'), 'prechorus');
+  assert.equal(sectionType('chorus'), 'chorus');
+  assert.equal(sectionType('chorus (2)'), 'chorus');
+  assert.equal(sectionType('free worship'), 'freeworship');
+  assert.equal(sectionType('free-worship'), 'freeworship');
+  assert.equal(sectionType('1'), '1');
+}
+
 // --- Mode off + sections present: identical to no-section baseline ----------
 
 {
@@ -141,112 +163,104 @@ function attempt({
   assert.equal(baseline.jumps[0].to.id, 44);
 }
 
-// --- Exit window edges (symmetric ±0.5 s, inclusive) ------------------------
-// Sections: verse [10, 20], chorus [20, 30], bridge [30, 40]. Ends [20, 30, 40],
-// starts [10, 20, 30]. Attempt beats around the section end 20 (beat 39 exits
-// at 20.0); the candidate lands at beat 60 (start 30.0, section start 30).
+// --- Exits and entries are unrestricted anywhere in the Song ----------------
+// 96 beats at 0.5 s: attempt beat 10 starts at 5.0 and exits at 5.5 (mid-verse
+// 0–15); candidate beat 45 starts at 22.5 (mid-chorus 20–35). Under the old
+// boundary gates this fired zero jumps; now it lands anywhere with a weight
+// preference only.
 
 {
-  const sections = [section('verse', 10, 20), section('chorus', 20, 30), section('bridge', 30, 40)];
-
-  // Exit exactly at e = 20 (beat 39: 19.5 + 0.5) → clean.
-  let t = attempt({ attemptIndex: 39, candidateIds: [60], sections });
+  const sections = [section('verse', 0, 15), section('chorus', 20, 35)];
+  const t = attempt({ attemptIndex: 10, candidateIds: [45], sections });
   t.run();
   assert.equal(t.events.jumps.length, 1);
-  assert.equal(t.events.jumps[0].to.id, 60);
-
-  // Exit at e − 0.5 (beat 38: exit 19.5, boundary inclusive) → clean.
-  t = attempt({ attemptIndex: 38, candidateIds: [60], sections });
-  t.run();
-  assert.equal(t.events.jumps.length, 1);
-
-  // Exit at e + 0.5 (beat 40: exit 20.5, boundary inclusive) → clean.
-  t = attempt({ attemptIndex: 40, candidateIds: [60], sections });
-  t.run();
-  assert.equal(t.events.jumps.length, 1);
-
-  // Exit at e − 1.0 (beat 37: exit 19.0) → suppressed before the roulette:
-  // only the gate draw was consumed.
-  resetDrawCount();
-  t = attempt({ attemptIndex: 37, candidateIds: [60], sections });
-  t.run();
-  assert.equal(t.events.jumps.length, 0);
-  assert.equal(drawsConsumed(), 1, 'suppressed exit must consume no roulette draw');
-
-  // Exit at e + 1.0 (beat 41: exit 21.0) → suppressed; gate draw only.
-  resetDrawCount();
-  t = attempt({ attemptIndex: 41, candidateIds: [60], sections });
-  t.run();
-  assert.equal(t.events.jumps.length, 0);
-  assert.equal(drawsConsumed(), 1);
+  assert.equal(t.events.jumps[0].to.id, 45);
 }
 
-// --- Landing window: [start − entry, start]; labels need not match ----------
-// 120 BPM: entry = max(0.5, 0.5) = 0.5 s. Attempt beat 39 exits at 20.0, a
-// section end (verse [10, 20]). Section starts: 20 (chorus), 30 (bridge).
-// Landing at 30.0 / 29.5 admitted regardless of the cut section's label.
+// --- Weights: same section ×20, same type ×5, other ×1 ---------------------
+// 200 beats (0.5 s), attempt beat 7 (start 3.5, Verse 1 [0, 15] — the first
+// beat where the 8-beat minimum spacing allows a jump); candidates:
+//   beat 23 (start 11.5, Verse 1 → same section, base 177 × 20 = 3540)
+//   beat 47 (start 23.5, Verse 2 → same type,   base 153 ×  5 =  765)
+//   beat 87 (start 43.5, Chorus  → other,       base 113 ×  1 =  113)
+// Total weight 4418; roulette thresholds 3540 / 4305 / 4418.
 
 {
-  const sections = [section('verse', 10, 20), section('chorus', 20, 30), section('bridge', 30, 40)];
+  const sections = [
+    section('Verse 1', 0, 15),
+    section('Verse 2', 20, 35),
+    section('Chorus', 40, 55),
+  ];
 
-  // Landing exactly at the section start (beat 60, start 30.0) → admitted.
-  let t = attempt({ attemptIndex: 39, candidateIds: [60], sections });
-  t.run();
-  assert.equal(t.events.jumps.length, 1, 'landing at a section start of another label must fire');
-  assert.equal(t.events.jumps[0].to.id, 60);
-
-  // Landing at start − entryWindow (beat 59, start 29.5; inclusive) → admitted.
-  t = attempt({ attemptIndex: 39, candidateIds: [59], sections });
+  let t = attempt({ attemptIndex: 7, candidateIds: [23, 47, 87], sections, beatCount: 200, randoms: [0, 0.5] });
   t.run();
   assert.equal(t.events.jumps.length, 1);
-  assert.equal(t.events.jumps[0].to.id, 59);
+  assert.equal(t.events.jumps[0].to.id, 23);
 
-  // Landing at 29.0 = start − entryWindow − ε → outside the window → suppressed.
-  t = attempt({ attemptIndex: 39, candidateIds: [58], sections });
+  t = attempt({ attemptIndex: 7, candidateIds: [23, 47, 87], sections, beatCount: 200, randoms: [0, 0.85] });
   t.run();
-  assert.equal(t.events.jumps.length, 0);
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 47);
 
-  // Landing just-after the start (beat 61, start 30.5) → suppressed.
-  t = attempt({ attemptIndex: 39, candidateIds: [61], sections });
+  t = attempt({ attemptIndex: 7, candidateIds: [23, 47, 87], sections, beatCount: 200, randoms: [0, 0.99] });
   t.run();
-  assert.equal(t.events.jumps.length, 0);
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 87);
 }
 
-// --- No lyric-style coverage exemptions -------------------------------------
-// Instrumental stretches jump freely in lyric mode; in section mode they are
-// suppressed like any moment outside a section boundary window.
+// --- Same section is the exact occurrence, not merely the same label --------
+// Two distinct `chorus` sections: [0, 15] (index 0) and [20, 35] (index 1).
+// Attempt beat 7 (start 3.5) is in chorus #0; candidates beat 23 (11.5, same
+// occurrence → 177 × 20 = 3540) and beat 47 (23.5, other occurrence of the
+// same type → 153 × 5 = 765). Total 4305. At draw 0.55 the same-occurrence
+// candidate wins (if beat 47 were wrongly "same section" ×20 it would).
 
 {
-  const sections = [section('verse', 10, 20)]; // starts [10], ends [20]
+  const sections = [section('chorus', 0, 15), section('chorus', 20, 35)];
 
-  // Attempt exit 30.5 (beat 60) is outside every section end (in lyric mode
-  // with no lyrics this fires freely); candidate beat 19 (start 9.5) is a
-  // clean section landing. Exit suppression decides: 0 jumps, gate draw only.
-  resetDrawCount();
-  let t = attempt({ attemptIndex: 60, candidateIds: [19], sections });
+  let t = attempt({ attemptIndex: 7, candidateIds: [23, 47], sections, beatCount: 200, randoms: [0, 0.55] });
   t.run();
-  assert.equal(t.events.jumps.length, 0);
-  assert.equal(drawsConsumed(), 1);
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 23);
 
-  // Attempt beat 39 exits at 20.0 (section end, clean); candidate beat 80
-  // (start 40.0) is not near any section start → filtered out; no valid
-  // candidates → suppressed (gate draw only; no roulette).
-  resetDrawCount();
-  t = attempt({ attemptIndex: 39, candidateIds: [80], sections });
+  t = attempt({ attemptIndex: 7, candidateIds: [23, 47], sections, beatCount: 200, randoms: [0, 0.9] });
   t.run();
-  assert.equal(t.events.jumps.length, 0);
-  assert.equal(drawsConsumed(), 1);
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 47);
 }
 
-// --- Section mode replaces lyric alignment; runtime toggle on one engine ----
-// Sections: A [5, 10.5], B [20, 32], C [50, 60]. Starts [5, 20, 50],
-// ends [10.5, 32, 60]. Lyrics [12, 40, 42]: median gap 15 → extent capped 8,
-// covered spans [11.5, 20] ∪ [39.5, 48] ∪ [41.5, 50].
-//  - Attempt beat 20 (exit 10.5 = A's end, clean in section mode; lyric mode
-//    sees exit 10.5 uncovered → clean, but candidate beat 40 at start 20.0 is
-//    lyric-covered by line 12's tail and not near a line boundary → rejected).
-//  - Attempt beat 63 (exit 32 = B's end; candidate beat 100 at start 50.0 is
-//    lyric-covered by line 42's tail with no line ≥ 50 → rejected).
+// --- Normalized types match; pre-chorus is distinct from chorus -------------
+// `Verse 1` and `verse2` normalize to the same type `verse`. With candidates
+// beat 23 (same section) and beat 47 (Verse 2, same type), draw 0.9 picks
+// beat 47 because the same-type boost applies (without it beat 23's larger
+// base weight would win).
+// `chorus` vs `pre-chorus`: `prechorus` is a different type, so with the same
+// draw 0.9 the same-section beat 23 wins instead of beat 47.
+
+{
+  const normalized = [section('Verse 1', 0, 15), section('verse2', 20, 35)];
+  let t = attempt({ attemptIndex: 7, candidateIds: [23, 47], sections: normalized, beatCount: 200, randoms: [0, 0.9] });
+  t.run();
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 47);
+
+  const distinct = [section('chorus', 0, 15), section('pre-chorus', 20, 35)];
+  t = attempt({ attemptIndex: 7, candidateIds: [23, 47], sections: distinct, beatCount: 200, randoms: [0, 0.9] });
+  t.run();
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 23);
+}
+
+// --- Section mode bypasses lyric alignment; runtime toggle on one engine ----
+// Sections: A [5, 10.5], B [20, 32], C [50, 60]. Lyrics [12, 40, 42]: median
+// gap 15 → lineExtent capped at 8 s → covered spans
+// [11.5, 20] ∪ [39.5, 48] ∪ [41.5, 50].
+//  - Attempt beat 20 (exit 10.5; candidate beat 40 at start 20.0 is
+//    lyric-covered by line 12's tail and not near a line boundary): mode on
+//    bypasses lyric alignment, so it fires (2 draws: gate + roulette).
+//  - Attempt beat 63 (exit 32; candidate beat 100 at start 50.0 is
+//    lyric-covered by line 42's tail with no line ≥ 50 → rejected): after
+//    setSectionMode(false), suppressed (gate draw only; total 3 draws).
 
 {
   const sections = [section('A', 5, 10.5), section('B', 20, 32), section('C', 50, 60)];
@@ -265,15 +279,15 @@ function attempt({
   });
   engine.play();
 
-  // Mode on: the section-clean attempt fires despite lyric alignment.
+  // Mode on: the attempt fires despite lyric alignment.
   pumpUntil(() => events.jumps.length > 0);
-  assert.equal(events.jumps.length, 1, 'section-clean attempt must fire under section mode');
+  assert.equal(events.jumps.length, 1, 'section-mode attempt must fire despite lyric alignment');
   assert.equal(events.jumps[0].from.id, 20);
   assert.equal(events.jumps[0].to.id, 40);
   assert.equal(drawsConsumed(), 2);
 
   // Runtime toggle on the SAME engine/setup: no rebuild, no restart. The next
-  // section-clean attempt is now judged by lyric alignment and suppressed.
+  // attempt is now judged by lyric alignment and suppressed.
   engine.setSectionMode(false);
   pumpUntil(() => events.jumps.length > 1 || events.beats.some((b) => b.id === 70));
   assert.equal(events.jumps.length, 1, 'after setSectionMode(false) the lyric-unclean attempt must be suppressed');
@@ -281,63 +295,55 @@ function attempt({
   assert.ok(ctx.sources.length > 0);
 }
 
-// --- Slow song: entry window scales with beats; exit window stays 0.5 s -----
-// Beat duration 0.92 s → entry = max(0.5, 0.92) = 0.92 s, exit = 0.5 s.
-// Sections: A [20, 46.0], B [64.0, 80]. Ends [46.0, 80], starts [20, 64.0].
-// Attempt beat 49 (start 45.08, exit 46.0 = A's end → clean).
-
-{
-  const sections = [section('A', 20, 46.0), section('B', 64.0, 80)];
-
-  // Candidate beat 69 starts at 63.48: 64.0 − 63.48 = 0.52 s — inside the
-  // beat-scaled 0.92 s entry window (a fixed 0.5 s window would reject it).
-  let t = attempt({ attemptIndex: 49, candidateIds: [69], sections, beatDuration: 0.92 });
-  t.run();
-  assert.equal(t.events.jumps.length, 1, 'entry window must scale with the beat grid for section starts');
-  assert.equal(t.events.jumps[0].to.id, 69);
-
-  // Candidate beat 68 starts at 62.56: 1.44 s before the start → suppressed.
-  t = attempt({ attemptIndex: 49, candidateIds: [68], sections, beatDuration: 0.92 });
-  t.run();
-  assert.equal(t.events.jumps.length, 0);
-
-  // Exit window stays FIXED at 0.5 s: attempt beat 50 exits at 46.92, 0.92 s
-  // after A's end — inside the beat-scaled entry window but outside the fixed
-  // exit window → suppressed before the roulette (gate draw only).
-  resetDrawCount();
-  t = attempt({ attemptIndex: 50, candidateIds: [70], sections, beatDuration: 0.92 });
-  t.run();
-  assert.equal(t.events.jumps.length, 0, 'exit window must stay 0.5 s on slow songs');
-  assert.equal(drawsConsumed(), 1);
-}
-
-// --- Leading-silence δ: section boundaries live on the original timeline ----
-// Buffer carries 1.0 s of leading silence (δ ≈ 0.9985). Section [22.0, 31.5].
-// Attempt beat 60 exits at 30.5 on the trimmed timeline → 30.5 + δ ≈ 31.4985,
-// inside 0.5 s of the section end 31.5 → clean.
-// Candidate beat 42 (start 21.0) → 21.9985: 0.0015 s before section start 22.0
-// → admitted. Without δ it sits 1.0 s before the start → would be suppressed.
+// --- Leading-silence δ drives preference classification ---------------------
+// Buffer carries 1.0 s of leading silence (δ ≈ 0.9985). Sections: verse
+// [0, 25], chorus [25, 40]; 200 beats (0.5 s). Attempt beat 20 (start 10.0;
+// + δ ≈ 11.0 in verse). Candidates beat 45 (22.5 + δ ≈ 23.5 → verse, same
+// section, 155 × 20 = 3100) and beat 49 (24.5 + δ ≈ 25.5 → chorus, other,
+// 151 × 1 = 151). Draw 0.7 picks beat 45. Without δ, beat 49 would classify
+// as verse (same section ×20) and win this draw instead.
 
 {
   const buf = bufferWithLeadingSilence(1.0, 60);
-  const sections = [section('verse', 22.0, 31.5)];
-
-  let t = attempt({ attemptIndex: 60, candidateIds: [42], sections, buffer: buf });
+  const sections = [section('verse', 0, 25), section('chorus', 25, 40)];
+  const t = attempt({
+    attemptIndex: 20,
+    candidateIds: [45, 49],
+    sections,
+    beatCount: 200,
+    buffer: buf,
+    randoms: [0, 0.7],
+  });
   t.run();
-  assert.equal(t.events.jumps.length, 1, 'landing boundary-clean only after +δ must be admitted');
-  assert.equal(t.events.jumps[0].to.id, 42);
-
-  // Negative control one grid step earlier: 20.5 + δ = 21.4985, 0.5015 s
-  // before the section start → outside the window → suppressed.
-  t = attempt({ attemptIndex: 60, candidateIds: [41], sections, buffer: buf });
-  t.run();
-  assert.equal(t.events.jumps.length, 0);
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 45);
 }
 
-// --- Runtime toggle changes the next automatic jump; no-sections no-op ------
-// Sections: verse [10, 20]. Attempt beat 20 (exit 10.5 — not a section end)
-// with candidate beat 40 (start 20.0) and no lyrics: mode off fires freely,
-// section mode suppresses before the roulette.
+// --- Outside-section beats are "other" --------------------------------------
+// Section verse [10, 20] only. Attempt beat 7 (start 3.5, in a gap) has no
+// section preference: candidates beat 30 (start 15.0, verse; base 66) and
+// beat 60 (start 30.0, gap; base 36) stay at ×1. Draw 0.5 (total 102) picks
+// beat 30. A `-1 === -1` bug would boost beat 60 ×20 and pick it at this draw.
+
+{
+  const sections = [section('verse', 10, 20)];
+  const t = attempt({ attemptIndex: 7, candidateIds: [30, 60], sections, randoms: [0, 0.5] });
+  t.run();
+  assert.equal(t.events.jumps.length, 1);
+  assert.equal(t.events.jumps[0].to.id, 30);
+}
+
+// --- No valid candidates ≥16 beats away: gate draw only ---------------------
+
+{
+  const sections = [section('verse', 0, 30)];
+  const t = attempt({ attemptIndex: 7, candidateIds: [8], sections, randoms: [0] });
+  t.run();
+  assert.equal(t.events.jumps.length, 0);
+  assert.equal(drawsConsumed(), 1, 'no valid candidates must consume only the gate draw');
+}
+
+// --- No-section / malformed-section no-op -----------------------------------
 
 {
   const makeBeats = () => {
@@ -345,38 +351,6 @@ function attempt({
     beats[20] = beat(20, 10.0, 0.5, [40]);
     return beats;
   };
-  const sections = [section('verse', 10, 20)];
-
-  // Mode off (default): fires like a lyric-less engine.
-  resetDrawCount();
-  {
-    const { engine, ctx, events } = makeEngine({
-      beats: makeBeats(),
-      sections,
-      randoms: [0, 0],
-    });
-    engine.play();
-    pumpUntil(() => events.jumps.length > 0 || ctx.sources.length >= 96);
-    assert.equal(events.jumps.length, 1);
-    assert.equal(drawsConsumed(), 2);
-  }
-
-  // Same setup, setSectionMode(true) called after construction (no rebuild):
-  // the exit is not a section end → suppressed, gate draw only.
-  resetDrawCount();
-  {
-    const { engine, ctx, events } = makeEngine({
-      beats: makeBeats(),
-      sections,
-      randoms: [0, 0],
-    });
-    engine.setSectionMode(true);
-    engine.play();
-    pumpUntil(() => events.jumps.length > 0 || ctx.sources.length >= 96);
-    assert.equal(events.jumps.length, 0);
-    assert.equal(drawsConsumed(), 1);
-  }
-
   // Enabling with no valid sections is a no-op: null, empty, and malformed
   // section arrays all leave the engine in baseline behavior.
   for (const absent of [null, [], [section('bad', 5, 5)], [section('bad', 10, 5)]]) {

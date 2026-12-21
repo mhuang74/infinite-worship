@@ -61,3 +61,23 @@ export function sectionAt(sections: SongSection[], sourceTime: number): SongSect
   }
   return null;
 }
+
+/**
+ * The Section Type of a Song Section label: lowercase, with every character
+ * that is not a Unicode letter or number removed (so spaces, hyphens,
+ * underscores and punctuation disappear: `pre-chorus` = `Pre Chorus` =
+ * `pre_chorus` → `prechorus`), and trailing digits stripped (`Verse 1` →
+ * `verse`, `chorus (2)` → `chorus`). If stripping trailing digits leaves an
+ * empty string, the folded label is returned (`1` stays `1`). `prechorus`
+ * remains distinct from `chorus`. Pure; client/server-safe.
+ */
+// Built via the RegExp constructor so the ES5 TS target accepts the
+// Unicode-property escape (modern runtimes support it; the literal `/u` form
+// is rejected by TS1501 under this tsconfig's `target: es5`).
+const NON_ALPHANUMERIC = new RegExp('[^\\p{L}\\p{N}]+', 'gu');
+const TRAILING_DIGITS = /\d+$/;
+
+export function sectionType(label: string): string {
+  const folded = label.toLowerCase().replace(NON_ALPHANUMERIC, '');
+  return folded.replace(TRAILING_DIGITS, '') || folded;
+}

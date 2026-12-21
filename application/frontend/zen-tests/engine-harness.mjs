@@ -200,15 +200,26 @@ export function makeEngine({ beats, lyrics = null, sections = null, sectionMode 
 
 // --- the module under test ---------------------------------------------------
 
-const source = readFileSync(path.join(frontend, 'src/lib/audio.ts'), 'utf8');
-const out = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2021,
-    esModuleInterop: true,
-  },
-});
 const dir = mkdtempSync(path.join(tmpdir(), 'iw-engine-'));
+const compilerOptions = {
+  module: ts.ModuleKind.CommonJS,
+  target: ts.ScriptTarget.ES2021,
+  esModuleInterop: true,
+};
+
+// sections.ts must be written as sections.js BEFORE audio.js loads: the
+// transpiled audio module require('./sections') at module load.
+const sectionsSource = readFileSync(path.join(frontend, 'src/lib/sections.ts'), 'utf8');
+const sectionsOut = ts.transpileModule(sectionsSource, { compilerOptions });
+const sectionsFile = path.join(dir, 'sections.js');
+writeFileSync(sectionsFile, sectionsOut.outputText);
+const sectionsMod = await import(pathToFileURL(sectionsFile).href);
+export const parseSongSections = sectionsMod.parseSongSections;
+export const sectionAt = sectionsMod.sectionAt;
+export const sectionType = sectionsMod.sectionType;
+
+const source = readFileSync(path.join(frontend, 'src/lib/audio.ts'), 'utf8');
+const out = ts.transpileModule(source, { compilerOptions });
 const file = path.join(dir, 'audio.js');
 writeFileSync(file, out.outputText);
 const audioUrl = pathToFileURL(file).href;
@@ -216,17 +227,3 @@ const audioUrl = pathToFileURL(file).href;
 const mod = await import(audioUrl);
 export const AudioEngine = mod.AudioEngine;
 export const estimateLeadingSilenceOffset = mod.estimateLeadingSilenceOffset;
-
-const sectionsSource = readFileSync(path.join(frontend, 'src/lib/sections.ts'), 'utf8');
-const sectionsOut = ts.transpileModule(sectionsSource, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2021,
-    esModuleInterop: true,
-  },
-});
-const sectionsFile = path.join(dir, 'sections.js');
-writeFileSync(sectionsFile, sectionsOut.outputText);
-const sectionsMod = await import(pathToFileURL(sectionsFile).href);
-export const parseSongSections = sectionsMod.parseSongSections;
-export const sectionAt = sectionsMod.sectionAt;
