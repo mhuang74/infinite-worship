@@ -11,7 +11,7 @@ import SongMetadata from '@/components/SongMetadata';
 import SongLibrary from '@/components/SongLibrary';
 import CatalogBrowse from '@/components/CatalogBrowse';
 import type { CatalogSong } from '@/components/CatalogBrowse';
-import { AudioEngine, createAudioBuffer } from '@/lib/audio';
+import { AudioEngine, createAudioBuffer, DEFAULT_MIN_JUMP_BEATS } from '@/lib/audio';
 import { loadSongForPlayback } from '@/lib/player';
 import type { LyricLine } from '@/lib/lrc';
 import { sectionAt } from '@/lib/sections';
@@ -35,6 +35,7 @@ export default function HomePage() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPlaybackPending, setIsPlaybackPending] = useState(false);
   const [jumpProbability, setJumpProbability] = useState(0.15);
+  const [minJumpBeats, setMinJumpBeats] = useState(DEFAULT_MIN_JUMP_BEATS);
   const [currentBeat, setCurrentBeat] = useState<Beat | null>(null);
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedSongName, setSelectedSongName] = useState<string | null>(null);
@@ -183,6 +184,10 @@ export default function HomePage() {
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioEngineRef = useRef<AudioEngine | null>(null);
+  // Mirror both tuning values so the async engine-creation effect applies the
+  // current slider settings without taking them as dependencies.
+  const jumpSettingsRef = useRef({ jumpProbability, minJumpBeats });
+  jumpSettingsRef.current = { jumpProbability, minJumpBeats };
 
   // Effect to create or destroy the AudioEngine instance when a song is loaded/unloaded
   useEffect(() => {
@@ -260,6 +265,8 @@ export default function HomePage() {
             lyrics,
             songSections,
           );
+          audioEngineRef.current.setJumpProbability(jumpSettingsRef.current.jumpProbability);
+          audioEngineRef.current.setMinJumpBeats(jumpSettingsRef.current.minJumpBeats);
 
           // Set initial state
           setCurrentBeat(songData.segments[0]);
@@ -490,6 +497,13 @@ export default function HomePage() {
     }
   };
 
+  const handleMinJumpBeatsChange = (value: number) => {
+    setMinJumpBeats(value);
+    if (audioEngineRef.current) {
+      audioEngineRef.current.setMinJumpBeats(value);
+    }
+  };
+
   const handleSeek = (progress: number) => {
     if (!audioEngineRef.current || !songData) return;
 
@@ -677,10 +691,12 @@ export default function HomePage() {
                 isPlaying={isPlaying}
                 isPlaybackPending={isPlaybackPending}
                 jumpProbability={jumpProbability}
+                minJumpBeats={minJumpBeats}
                 currentBeatId={currentBeat?.id ?? null}
                 onPlayPause={handlePlayPause}
                 onRestart={handleRestart}
                 onJumpProbabilityChange={handleJumpProbabilityChange}
+                onMinJumpBeatsChange={handleMinJumpBeatsChange}
                 onEnterZen={() => setZenActive(true)}
                 zenAvailable={isPlaying}
               />

@@ -65,7 +65,7 @@ Time-synced lyric lines for a Song's original linear recording, displayed one li
 _Avoid_: LRC (storage format), karaoke overlay
 
 **Line Boundary**:
-The moment a Lyrics line begins on the source recording. All parsed line times count as Line Boundaries — including Gap Placeholder lines with empty text. The Player's automatic jumps are lyric-aligned: a jump's cut and its landing coincide with Line Boundaries (within the alignment windows), while instrumental stretches — intro, mid-song break, outro — jump freely as before.
+The moment a Lyrics line begins on the source recording. All parsed line times count as Line Boundaries — including Gap Placeholder lines with empty text. Outside the Song-End Window, the Player's automatic jumps are lyric-aligned: a jump's cut and its landing coincide with Line Boundaries (within the alignment windows), while instrumental stretches — intro, mid-song break, outro — jump freely as before.
 _Avoid_: lyric timestamp, line start time
 
 **Song Section**:
@@ -77,4 +77,16 @@ The kind of a Song Section derived from its label: case-insensitive, ignoring pu
 _Avoid_: section label, section name (the verbatim label is separate)
 
 **Song Section Preference**:
-The weighting applied to automatic jumps whenever the Song has Song Sections: jumps stay lyric-aligned, and each landing candidate's selection weight is multiplied ×20 when it stays in the same Song Section occurrence and ×5 when it lands in a different Song Section of the same Section Type. Always active for Songs with Song Sections; manual jumps remain unrestricted.
+The weighting applied to automatic jumps whenever the Song has Song Sections: automatic jumps remain lyric-aligned outside the Song-End Window, and each landing candidate's selection weight is multiplied ×20 when it stays in the same Song Section occurrence and ×5 when it lands in a different Song Section of the same Section Type, multiplied on top of Earlier-Song Preference. Always active for Songs with Song Sections; manual jumps remain unrestricted.
+
+**Shortest Jump Distance**:
+The minimum beat-index distance between the leaving beat and an automatic jump's landing beat; user-tunable from 4 to 16 beats (default 8), with manual jumps unrestricted.
+_Avoid_: jump range, jump size
+
+**Song-End Window**:
+The final 32 beats of a Song, where automatic jump attempts are certain and ignore the normal spacing and lyric-alignment gates; the final 16-beat crossfade is never a landing target, and playback falls through to the crossfade when no landing is eligible.
+_Avoid_: ending boost, outro mode
+
+**Earlier-Song Preference**:
+Automatic jumps weight landing candidates by the square of their remaining beats to the end of the Song, favoring landings toward the beginning over landings toward the end; multiplied with Song Section Preference.
+_Avoid_: early weighting, backward bias

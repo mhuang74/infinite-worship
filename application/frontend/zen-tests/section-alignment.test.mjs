@@ -151,11 +151,13 @@ function attempt({
 
 // --- Weights: same section ×20, same type ×5, other ×1 ---------------------
 // 200 beats (0.5 s), attempt beat 7 (start 3.5, Verse 1 [0, 15] — the first
-// beat where the 8-beat minimum spacing allows a jump); candidates:
-//   beat 23 (start 11.5, Verse 1 → same section, base 177 × 20 = 3540)
-//   beat 47 (start 23.5, Verse 2 → same type,   base 153 ×  5 =  765)
-//   beat 87 (start 43.5, Chorus  → other,       base 113 ×  1 =  113)
-// Total weight 4418; roulette thresholds 3540 / 4305 / 4418.
+// beat where the default 8-beat shortest distance allows a jump); candidates
+// with squared earlier-song base weights (remaining beats²), then the Section
+// multiplier:
+//   beat 23 (start 11.5, Verse 1 → same section, 177² × 20 = 626580)
+//   beat 47 (start 23.5, Verse 2 → same type,   153² ×  5 = 117045)
+//   beat 87 (start 43.5, Chorus  → other,       113² ×  1 =  12769)
+// Total weight 756394; roulette thresholds ≈0.828 / ≈0.983.
 
 {
   const sections = [
@@ -183,9 +185,10 @@ function attempt({
 // --- Same section is the exact occurrence, not merely the same label --------
 // Two distinct `chorus` sections: [0, 15] (index 0) and [20, 35] (index 1).
 // Attempt beat 7 (start 3.5) is in chorus #0; candidates beat 23 (11.5, same
-// occurrence → 177 × 20 = 3540) and beat 47 (23.5, other occurrence of the
-// same type → 153 × 5 = 765). Total 4305. At draw 0.55 the same-occurrence
-// candidate wins (if beat 47 were wrongly "same section" ×20 it would).
+// occurrence → 177² × 20 = 626580) and beat 47 (23.5, other occurrence of the
+// same type → 153² × 5 = 117045). Total 743625 (same-occurrence share ≈0.843).
+// At draw 0.55 the same-occurrence candidate wins (if beat 47 were wrongly
+// "same section" ×20 it would).
 
 {
   const sections = [section('chorus', 0, 15), section('chorus', 20, 35)];
@@ -203,9 +206,9 @@ function attempt({
 
 // --- Normalized types match; pre-chorus is distinct from chorus -------------
 // `Verse 1` and `verse2` normalize to the same type `verse`. With candidates
-// beat 23 (same section) and beat 47 (Verse 2, same type), draw 0.9 picks
-// beat 47 because the same-type boost applies (without it beat 23's larger
-// base weight would win).
+// beat 23 (same section, 177² × 20 = 626580) and beat 47 (Verse 2, same type,
+// 153² × 5 = 117045), draw 0.9 picks beat 47 because the same-type boost
+// applies (without it beat 23's larger squared base weight would win).
 // `chorus` vs `pre-chorus`: `prechorus` is a different type, so with the same
 // draw 0.9 the same-section beat 23 wins instead of beat 47.
 
@@ -255,8 +258,9 @@ function attempt({
 // --- Clean lyric ends still jump and weight by Section ----------------------
 // Sections: Verse [0, 15], Chorus [20, 35]. Lyrics [4, 11.5, 23.5], 200 beats
 // of 0.5 s. Attempt beat 7 (start 3.5, exit 4.0 at line 4 — clean) with clean
-// landings beat 23 (start 11.5, Verse, 177 × 20 = 3540) and beat 47 (start
-// 23.5, Chorus, 153 × 1 = 153). Roulette draw 0.5 picks beat 23.
+// landings beat 23 (start 11.5, Verse, 177² × 20 = 626580) and beat 47 (start
+// 23.5, Chorus, 153² × 1 = 23409). Total 649989; roulette draw 0.5 picks
+// beat 23.
 
 {
   const sections = [section('Verse', 0, 15), section('Chorus', 20, 35)];
@@ -278,9 +282,9 @@ function attempt({
 // Buffer carries 1.0 s of leading silence (δ ≈ 0.9985). Sections: verse
 // [0, 25], chorus [25, 40]; 200 beats (0.5 s). Attempt beat 20 (start 10.0;
 // + δ ≈ 11.0 in verse). Candidates beat 45 (22.5 + δ ≈ 23.5 → verse, same
-// section, 155 × 20 = 3100) and beat 49 (24.5 + δ ≈ 25.5 → chorus, other,
-// 151 × 1 = 151). Draw 0.7 picks beat 45. Without δ, beat 49 would classify
-// as verse (same section ×20) and win this draw instead.
+// section, 155² × 20 = 480500) and beat 49 (24.5 + δ ≈ 25.5 → chorus, other,
+// 151² × 1 = 22801). Total 503301; draw 0.7 picks beat 45. Without δ, beat 49
+// would classify as verse (same section ×20) and win this draw instead.
 
 {
   const buf = bufferWithLeadingSilence(1.0, 60);
@@ -300,9 +304,10 @@ function attempt({
 
 // --- Outside-section beats are "other" --------------------------------------
 // Section verse [10, 20] only. Attempt beat 7 (start 3.5, in a gap) has no
-// section preference: candidates beat 30 (start 15.0, verse; base 66) and
-// beat 60 (start 30.0, gap; base 36) stay at ×1. Draw 0.5 (total 102) picks
-// beat 30. A `-1 === -1` bug would boost beat 60 ×20 and pick it at this draw.
+// section preference: candidates beat 30 (start 15.0, verse; base 170² =
+// 28900) and beat 60 (start 30.0, gap; base 140² = 19600) stay at ×1. Draw
+// 0.5 (total 48500 ⇒ 24250) picks beat 30. A `-1 === -1` bug would boost
+// beat 60 ×20 and pick it at this draw.
 
 {
   const sections = [section('verse', 10, 20)];
@@ -312,7 +317,8 @@ function attempt({
   assert.equal(t.events.jumps[0].to.id, 30);
 }
 
-// --- No valid candidates ≥16 beats away: gate draw only ---------------------
+// --- No valid candidates within the default shortest jump distance ---------
+// Candidate distance 1 is below the default 8-beat Shortest Jump Distance.
 
 {
   const sections = [section('verse', 0, 30)];
