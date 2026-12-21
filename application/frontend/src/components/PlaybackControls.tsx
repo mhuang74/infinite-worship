@@ -39,9 +39,11 @@ const IconRestart = () => (
   </svg>
 );
 
-const IconExpand = () => (
-  <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-    <path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" />
+const IconMicVocal = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <path d="m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12" />
+    <path d="M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2s-2.775-3.369-1.5-4.5" />
+    <circle cx="16" cy="7" r="5" />
   </svg>
 );
 
@@ -147,11 +149,11 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
         onClick={() => onEnterZen?.()}
         disabled={!zenAvailable}
         className="grid h-11 w-11 flex-none place-items-center rounded-full border border-outline text-on-surface-variant transition-colors duration-200 hover:bg-on-surface/10 disabled:cursor-not-allowed disabled:opacity-40"
-        aria-label={zenAvailable ? 'Enter zen mode — fullscreen visualization' : 'Play a song to enter zen mode'}
-        title={zenAvailable ? 'Zen mode (fullscreen visualization)' : 'Play a song first'}
+        aria-label={zenAvailable ? 'Enter fullscreen lyrics & visualization' : 'Play a song to enter fullscreen lyrics'}
+        title={zenAvailable ? 'Fullscreen Lyrics & Visualization' : 'Play a song first'}
       >
-        <span className="sr-only">Enter zen mode</span>
-        <IconExpand />
+        <span className="sr-only">Fullscreen Lyrics</span>
+        <IconMicVocal />
       </button>
 
       {/* Unified tuning sliders on all viewports (spec §5.2); the mobile
