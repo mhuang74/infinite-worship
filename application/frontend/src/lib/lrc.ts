@@ -106,3 +106,29 @@ export function lyricAt(lines: LyricLine[], sourceTime: number): LyricLine | nul
   }
   return found === -1 ? null : lines[found];
 }
+
+/**
+ * The lyric line to display for the beat interval ending at `exclusiveTime`
+ * (seconds on the original recording's timeline): the LAST line whose
+ * timestamp is strictly < exclusiveTime. A line exactly at the next beat's
+ * start belongs to that next beat, not this one — so a line falling inside
+ * this beat is snapped to this beat's start (shown up to one beat early)
+ * rather than delayed until the following beat. Gap placeholders (empty
+ * text) win like any other line, blanking the display.
+ */
+export function lyricAtBefore(lines: LyricLine[], exclusiveTime: number): LyricLine | null {
+  if (lines.length === 0) return null;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].time < exclusiveTime) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found === -1 ? null : lines[found];
+}

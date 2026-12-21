@@ -217,6 +217,14 @@ export const parseSongSections = sectionsMod.parseSongSections;
 export const sectionAt = sectionsMod.sectionAt;
 export const sectionType = sectionsMod.sectionType;
 
+const lrcSource = readFileSync(path.join(frontend, 'src/lib/lrc.ts'), 'utf8');
+const lrcOut = ts.transpileModule(lrcSource, { compilerOptions });
+const lrcFile = path.join(dir, 'lrc.js');
+writeFileSync(lrcFile, lrcOut.outputText);
+const lrcMod = await import(pathToFileURL(lrcFile).href);
+export const lyricAt = lrcMod.lyricAt;
+export const lyricAtBefore = lrcMod.lyricAtBefore;
+
 const source = readFileSync(path.join(frontend, 'src/lib/audio.ts'), 'utf8');
 const out = ts.transpileModule(source, { compilerOptions });
 const file = path.join(dir, 'audio.js');
