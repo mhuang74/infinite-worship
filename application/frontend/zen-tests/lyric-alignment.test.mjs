@@ -76,8 +76,9 @@ function attempt({ attemptIndex, candidateIds, lines, beatDuration = 0.5, beatCo
   const run = (lyrics) => {
     const beats = standardBeats();
     beats[7] = beat(7, 3.5, 0.5, [40, 44]);
-    // gate pass; roulette 0.9 → weighted pick below (weights 56 vs 52 over
-    // total 108: 0.9×108 = 97.2 → 97.2−56 = 41.2 → −52 < 0 → second candidate)
+    // gate pass; roulette 0.9 → weighted pick below (squared weights 56² =
+    // 3136 vs 52² = 2704 over total 5840: 0.9×5840 = 5256 → 5256−3136 = 2120
+    // → 2120−2704 < 0 → second candidate)
     const { engine, ctx, events } = makeEngine({ beats, lyrics, randoms: [0, 0.9] });
     engine.play();
     pumpUntil(() => events.jumps.length > 0 || ctx.sources.length >= 96);
@@ -87,8 +88,9 @@ function attempt({ attemptIndex, candidateIds, lines, beatDuration = 0.5, beatCo
   const b = run(denseLines);
   assert.deepEqual(JSON.parse(JSON.stringify(b.ctx.sources)), JSON.parse(JSON.stringify(a.ctx.sources)));
   assert.deepEqual(b.events.jumps, a.events.jumps);
-  // Roulette 0.9 over weights (96−40=56, 96−44=52; total 108): 97.2−56=41.2,
-  // 41.2−52<0 → second candidate. Weighting mechanics unchanged with lyrics.
+  // Roulette 0.9 over squared weights ((96−40)²=3136, (96−44)²=2704; total
+  // 5840): 5256−3136=2120, 2120−2704<0 → second candidate. Weighting
+  // mechanics unchanged with lyrics.
   assert.equal(a.events.jumps[0].to.id, 44);
   assert.equal(b.events.jumps[0].to.id, 44);
 }
@@ -129,18 +131,19 @@ function attempt({ attemptIndex, candidateIds, lines, beatDuration = 0.5, beatCo
 
 {
   const lines = [line(18), line(20), line(100)];
-  // Exit exactly at l = 20 (beat 39: 19.5 + 0.5) → clean.
-  let t = attempt({ attemptIndex: 39, candidateIds: [90], lines });
+  // Exit exactly at l = 20 (beat 39: 19.5 + 0.5) → clean. 200 beats keeps
+  // landing beat 90 outside the final-16 crossfade exclusion.
+  let t = attempt({ attemptIndex: 39, candidateIds: [90], lines, beatCount: 200 });
   t.run();
   assert.equal(t.events.jumps.length, 1);
 
   // Exit at l − 0.5 (beat 38: exit 19.5, boundary inclusive) → clean.
-  t = attempt({ attemptIndex: 38, candidateIds: [90], lines });
+  t = attempt({ attemptIndex: 38, candidateIds: [90], lines, beatCount: 200 });
   t.run();
   assert.equal(t.events.jumps.length, 1);
 
   // Exit at l + 0.5 (beat 40: exit 20.5, boundary inclusive) → clean.
-  t = attempt({ attemptIndex: 40, candidateIds: [90], lines });
+  t = attempt({ attemptIndex: 40, candidateIds: [90], lines, beatCount: 200 });
   t.run();
   assert.equal(t.events.jumps.length, 1);
 
@@ -149,21 +152,21 @@ function attempt({ attemptIndex, candidateIds, lines, beatDuration = 0.5, beatCo
   // draw (the gate) may be consumed.
   resetDrawCount();
   setRandomScript([0]);
-  let beats = standardBeats();
+  let beats = standardBeats({ count: 200 });
   beats[37] = beat(37, 18.5, 0.5, [90]);
   const e1 = makeEngine({ beats, lyrics: lines, randoms: [0] });
   e1.engine.play();
-  pumpUntil(() => e1.events.jumps.length > 0 || e1.ctx.sources.length >= 96);
+  pumpUntil(() => e1.events.jumps.length > 0 || e1.ctx.sources.length >= 200);
   assert.equal(e1.events.jumps.length, 0);
   assert.equal(drawsConsumed(), 1);
 
   // Exit at l + 1.0 (beat 41: exit 21.0, covered) → suppressed.
   resetDrawCount();
-  beats = standardBeats();
+  beats = standardBeats({ count: 200 });
   beats[41] = beat(41, 20.5, 0.5, [90]);
   const e2 = makeEngine({ beats, lyrics: lines, randoms: [0] });
   e2.engine.play();
-  pumpUntil(() => e2.events.jumps.length > 0 || e2.ctx.sources.length >= 96);
+  pumpUntil(() => e2.events.jumps.length > 0 || e2.ctx.sources.length >= 200);
   assert.equal(e2.events.jumps.length, 0);
   assert.equal(drawsConsumed(), 1);
 }
@@ -198,12 +201,15 @@ function attempt({ attemptIndex, candidateIds, lines, beatDuration = 0.5, beatCo
 
   // Inside the final line (the round-1 regression): exit at 44.0 = 40 + 8/2
   // is still covered ([39.5, 48]) but far from every boundary → suppressed.
-  t = attempt({ attemptIndex: 87, candidateIds: [10], lines: [line(20), line(40)] });
+  // 200 beats keeps attempt beat 87 outside the end window so the lyric gate
+  // is what suppresses it.
+  t = attempt({ attemptIndex: 87, candidateIds: [10], lines: [line(20), line(40)], beatCount: 200 });
   t.run();
   assert.equal(t.events.jumps.length, 0);
 
-  // Same for a landing deep inside the final line: suppressed.
-  t = attempt({ attemptIndex: 60, candidateIds: [88], lines: [line(20), line(40)] });
+  // Same for a landing deep inside the final line: suppressed. 200 beats
+  // keeps candidate beat 88 outside the final-16 crossfade exclusion.
+  t = attempt({ attemptIndex: 60, candidateIds: [88], lines: [line(20), line(40)], beatCount: 200 });
   t.run();
   assert.equal(t.events.jumps.length, 0);
 }
@@ -213,8 +219,9 @@ function attempt({ attemptIndex, candidateIds, lines, beatDuration = 0.5, beatCo
 {
   // Lines [20, 100]: median gap 80 → extent capped at 8. Moment 30.5 would be
   // covered (and suppressed) under an uncapped extent ([19.5, 100]); with the
-  // cap it is uncovered → jump freely.
-  const t = attempt({ attemptIndex: 60, candidateIds: [90], lines: [line(20), line(100)] });
+  // cap it is uncovered → jump freely. 200 beats keeps landing beat 90 outside
+  // the final-16 crossfade exclusion.
+  const t = attempt({ attemptIndex: 60, candidateIds: [90], lines: [line(20), line(100)], beatCount: 200 });
   t.run();
   assert.equal(t.events.jumps.length, 1);
   assert.equal(t.events.jumps[0].to.id, 90);

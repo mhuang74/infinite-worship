@@ -52,6 +52,11 @@ export function estimateLeadingSilenceOffset(audioBuffer: AudioBuffer): number {
 
 const SAME_SECTION_WEIGHT = 20;
 const SAME_TYPE_WEIGHT = 5;
+export const MIN_JUMP_BEATS = 4;
+export const MAX_JUMP_BEATS = 16;
+export const DEFAULT_MIN_JUMP_BEATS = 8;
+const CROSSFADE_BEATS = 16;
+const END_WINDOW_BEATS = 32;
 
 export interface LyricAlignment {
   lineTimes: number[];
@@ -191,6 +196,7 @@ export class AudioEngine {
   private onJump: (jump: JumpEvent) => void;
   private onPlaybackStarted: (() => void) | null = null;
   private jumpProbability = 0.15;
+  private minJumpBeats = DEFAULT_MIN_JUMP_BEATS;
   private nextBeatTime = 0;
   private currentBeatIndex = 0;
   private isPlaying = false;
@@ -340,6 +346,10 @@ export class AudioEngine {
     this.jumpProbability = probability;
   }
 
+  public setMinJumpBeats(beats: number): void {
+    this.minJumpBeats = Math.min(MAX_JUMP_BEATS, Math.max(MIN_JUMP_BEATS, Math.round(beats)));
+  }
+
   public play() {
     if (this.isPlaying) {
       return;
@@ -467,7 +477,7 @@ export class AudioEngine {
       // The walk must honor the crossfade boundary exactly like the normal
       // loop: the fade times are recomputed from the (future) nextBeatTime, so
       // the wrap stays on-grid instead of running off the array.
-      if (this.currentBeatIndex === this.beats.length - 16) {
+      if (this.currentBeatIndex === this.beats.length - CROSSFADE_BEATS) {
         this.scheduleCrossfade();
         return;
       }
@@ -492,7 +502,7 @@ export class AudioEngine {
       }
 
       // Check if it's time to start the crossfade
-      if (this.currentBeatIndex === this.beats.length - 16) {
+      if (this.currentBeatIndex === this.beats.length - CROSSFADE_BEATS) {
         this.scheduleCrossfade();
         // The crossfade scheduling will take over from here
         return;
@@ -521,11 +531,16 @@ export class AudioEngine {
       }
 
       const hasJumpCandidates = currentBeat.jump_candidates && currentBeat.jump_candidates.length > 0;
-      const shouldJump = hasJumpCandidates && Math.random() < this.jumpProbability && this.beatsSinceLastJump >= 8;
+      const inEndWindow = this.isEndWindow(this.currentBeatIndex);
+      const effectiveJumpProbability = inEndWindow ? 1 : this.jumpProbability;
+      const shouldJump =
+        hasJumpCandidates &&
+        Math.random() < effectiveJumpProbability &&
+        (inEndWindow || this.beatsSinceLastJump >= 8);
       let nextBeat;
 
       if (shouldJump) {
-        const jumpCandidate = this.getJumpCandidate(currentBeat);
+        const jumpCandidate = this.getJumpCandidate(currentBeat, inEndWindow);
         if (jumpCandidate) {
           nextBeat = jumpCandidate;
           this.beatsSinceLastJump = 0;
@@ -575,8 +590,8 @@ export class AudioEngine {
     fadeInGain.connect(this.epochGain);
 
     // 2. Schedule the final 16 beats to fade out
-    for (let i = 0; i < 16; i++) {
-      const beatIndex = this.beats.length - 16 + i;
+    for (let i = 0; i < CROSSFADE_BEATS; i++) {
+      const beatIndex = this.beats.length - CROSSFADE_BEATS + i;
       const beat = this.beats[beatIndex];
       this.playBeat(beatIndex, fadeTime, fadeOutGain);
       fadeTime += beat.duration;
@@ -589,7 +604,7 @@ export class AudioEngine {
 
     // 4. Schedule the first 16 beats to fade in simultaneously
     let fadeInPlayTime = fadeStartTime;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < CROSSFADE_BEATS; i++) {
       const beat = this.beats[i];
       this.scheduleUiDispatch(fadeInPlayTime, () => this.onBeatChange(beat));
       this.playBeat(i, fadeInPlayTime, fadeInGain);
@@ -603,7 +618,7 @@ export class AudioEngine {
     fadeInGain.gain.exponentialRampToValueAtTime(1.0, fadeInEndTime);
 
     // 6. Continue playback from the 17th beat after the fade completes
-    this.currentBeatIndex = 16;
+    this.currentBeatIndex = CROSSFADE_BEATS;
     this.nextBeatTime = fadeInPlayTime; // Use the end time of the 16-beat fade-in
 
     // A jump that lands at the crossfade boundary: its landing beat is a
@@ -650,7 +665,14 @@ export class AudioEngine {
     }
   }
 
-  private getJumpCandidate(beat: Beat): Beat | null {
+  private isEndWindow(beatIndex: number): boolean {
+    return (
+      beatIndex >= Math.max(0, this.beats.length - END_WINDOW_BEATS) &&
+      beatIndex < this.beats.length - CROSSFADE_BEATS
+    );
+  }
+
+  private getJumpCandidate(beat: Beat, bypassLyricAlignment: boolean): Beat | null {
     if (!beat.jump_candidates || beat.jump_candidates.length === 0) {
       console.log(`No jump candidates available for beat ${beat.id}.`);
       return null;
@@ -660,8 +682,9 @@ export class AudioEngine {
 
     // Exit gate (issue #69 Part 3): if this attempt's own exit cuts mid-line,
     // suppress before the roulette — no random draw is consumed and the
-    // caller's fall-through keeps beatsSinceLastJump counting.
-    if (this.lyricAlignment !== null) {
+    // caller's fall-through keeps beatsSinceLastJump counting. Bypassed
+    // inside the Song-End Window.
+    if (!bypassLyricAlignment && this.lyricAlignment !== null) {
       const exitMoment = beat.start + beat.duration;
       if (!isLyricExitClean(this.lyricAlignment, exitMoment)) {
         return null;
@@ -672,31 +695,36 @@ export class AudioEngine {
       const candidateBeat = this.beats.find(b => b.id === beatId);
       if (!candidateBeat) return false;
       const candidateIndex = this.beats.indexOf(candidateBeat);
-      if (Math.abs(candidateIndex - currentIndex) < 16) return false;
+      if (Math.abs(candidateIndex - currentIndex) < this.minJumpBeats) return false;
+      // The final CROSSFADE_BEATS beats are never automatic landing targets.
+      if (candidateIndex >= this.beats.length - CROSSFADE_BEATS) return false;
       // Lyric alignment: the landing must start at/just-before a Line
       // Boundary (or be instrumental). Unfiltered when lyrics are null.
       return (
+        bypassLyricAlignment ||
         this.lyricAlignment === null ||
         isLyricEntryClean(this.lyricAlignment, candidateBeat.start)
       );
     });
 
     if (validCandidates.length === 0) {
-      console.log(`No valid jump candidates at least 16 beats away for beat ${beat.id}.`);
+      console.log(`No valid jump candidates at least ${this.minJumpBeats} beats away for beat ${beat.id}.`);
       return null;
     }
 
     const fromSection = this.beatSectionIndex[currentIndex] ?? -1;
     const fromTypeKey = fromSection !== -1 ? this.sectionTypeKeys[fromSection] ?? '' : '';
 
-    // Assign weights: higher weight for earlier beats (lower index); Song
-    // Section preference multiplies by a preference factor — same Song Section
-    // occurrence ×20, different Song Section of the same Section Type ×5,
-    // otherwise ×1 (different type or a beat outside every section).
+    // Assign weights: quadratic preference for earlier beats (larger remaining
+    // runway, lower index); Song Section preference multiplies by a preference
+    // factor — same Song Section occurrence ×20, different Song Section of the
+    // same Section Type ×5, otherwise ×1 (different type or a beat outside
+    // every section).
     const candidatesWithWeights = validCandidates.map(beatId => {
       const candidateBeat = this.beats.find(b => b.id === beatId)!;
       const candidateIndex = this.beats.indexOf(candidateBeat);
-      let weight = this.beats.length - candidateIndex; // Higher for lower index
+      const remaining = this.beats.length - candidateIndex;
+      let weight = remaining * remaining; // Earlier landing beats weigh quadratically more
       if (fromSection !== -1) {
         const toSection = this.beatSectionIndex[candidateIndex] ?? -1;
         if (toSection === fromSection) {

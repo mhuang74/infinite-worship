@@ -1,17 +1,20 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { MAX_JUMP_BEATS, MIN_JUMP_BEATS } from '@/lib/audio';
 
 interface PlaybackControlsProps {
   isPlaying: boolean;
   /** True only while the engine is starting (play clicked / autoplay); page-level song loading is shown elsewhere. */
   isPlaybackPending?: boolean;
   jumpProbability: number;
+  minJumpBeats: number;
   /** Current beat id — drives the FAB's beat-synced glow (spec §4). */
   currentBeatId?: number | null;
   onPlayPause: () => void;
   onRestart: () => void;
   onJumpProbabilityChange: (value: number) => void;
+  onMinJumpBeatsChange: (value: number) => void;
   /** Enter zen mode (disabled unless a Song is loaded and playing, #40). */
   onEnterZen?: () => void;
   /** True only when playback is actually running. */
@@ -46,10 +49,12 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
   isPlaying,
   isPlaybackPending = false,
   jumpProbability,
+  minJumpBeats,
   currentBeatId = null,
   onPlayPause,
   onRestart,
   onJumpProbabilityChange,
+  onMinJumpBeatsChange,
   onEnterZen,
   zenAvailable = false,
 }) => {
@@ -70,6 +75,12 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
   const snappedProbability = snapToAllowed(jumpProbability);
   const handleRangeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     onJumpProbabilityChange(snapToAllowed(parseFloat(e.target.value)));
+  };
+  const clampMinJump = (v: number) =>
+    Math.min(MAX_JUMP_BEATS, Math.max(MIN_JUMP_BEATS, Math.round(v)));
+  const clampedMinJump = clampMinJump(minJumpBeats);
+  const handleMinJumpChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    onMinJumpBeatsChange(clampMinJump(parseFloat(e.target.value)));
   };
 
   // Beat-synced glow (spec §4): pulse the FAB halo on each beat while playing.
@@ -143,9 +154,9 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
         <IconExpand />
       </button>
 
-      {/* Unified remix-probability slider on all viewports (spec §5.2); the
-          mobile <select> is gone. */}
-      <div className="order-3 flex w-full items-center gap-3.5 hero:order-none hero:w-auto hero:min-w-0 hero:flex-1">
+      {/* Unified tuning sliders on all viewports (spec §5.2); the mobile
+          <select> is gone. Row 1: remix probability. Row 2: shortest jump. */}
+      <div className="order-3 grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3.5 gap-y-3 hero:order-none hero:min-w-0 hero:flex-1">
         <label htmlFor="jump-prob-range" className="whitespace-nowrap text-[13px] text-on-surface-variant">
           Remix probability
         </label>
@@ -157,7 +168,7 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
           step={0.1}
           value={snappedProbability}
           onChange={handleRangeChange}
-          className="md3-slider min-w-0 flex-1"
+          className="md3-slider w-full min-w-0"
           style={{ '--fill': `${fillPercent}%` } as React.CSSProperties}
           aria-valuemin={0.15}
           aria-valuemax={0.85}
@@ -165,8 +176,35 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
           aria-label={remixTooltip}
           title={remixTooltip}
         />
-        <span className="min-w-9 text-right text-sm font-semibold tabular-nums text-gold-foreground">
+        <span className="min-w-[4.5rem] text-right text-sm font-semibold tabular-nums text-gold-foreground">
           {Math.round(snappedProbability * 100)}%
+        </span>
+
+        <label htmlFor="jump-distance-range" className="whitespace-nowrap text-[13px] text-on-surface-variant">
+          Shortest jump
+        </label>
+        <input
+          type="range"
+          id="jump-distance-range"
+          min={MIN_JUMP_BEATS}
+          max={MAX_JUMP_BEATS}
+          step={1}
+          value={clampedMinJump}
+          onChange={handleMinJumpChange}
+          className="md3-slider w-full min-w-0"
+          style={
+            {
+              '--fill': `${((clampedMinJump - MIN_JUMP_BEATS) / (MAX_JUMP_BEATS - MIN_JUMP_BEATS)) * 100}%`,
+            } as React.CSSProperties
+          }
+          aria-valuemin={MIN_JUMP_BEATS}
+          aria-valuemax={MAX_JUMP_BEATS}
+          aria-valuenow={clampedMinJump}
+          aria-label="Shortest allowed jump distance in beats"
+          title="Shortest allowed jump distance in beats"
+        />
+        <span className="min-w-[4.5rem] text-right text-sm font-semibold tabular-nums text-gold-foreground">
+          {clampedMinJump} beats
         </span>
       </div>
     </div>
