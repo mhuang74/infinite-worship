@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Song Section Mode — Simulated Jumps Report</title>
+  <style>
+    :root { color-scheme: light; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+      line-height: 1.5;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 1.6rem; margin-bottom: 4px; }
+    h2 { font-size: 1.2rem; margin-top: 32px; }
+    .meta { color: #555; font-size: 0.9rem; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; font-variant-numeric: tabular-nums; }
+    th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: left; vertical-align: top; }
+    th { background: #f2f2f2; font-weight: 600; }
+    td.num, th.num { text-align: right; white-space: nowrap; }
+    .summary { margin-top: 16px; font-size: 1rem; }
+    .method ol { padding-left: 20px; }
+    code { background: #f2f2f2; padding: 1px 4px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <h1>Song Section Mode — Simulated Jumps Report</h1>
+  <p class="meta">Generated 2026-12-20T23:36:24.649Z · 12 simulated Songs · 25 trials per arm · 10-minute playback window</p>
+
+  <p>Scope: 12 ready Imported Songs simulated; 1 failed or unusable Imported Song listed as excluded below. Baseline is the current Player default (lyric alignment, Song Section Mode off).</p>
+
+  <p class="summary">
+    Aggregate expected jumps per 10 minutes: baseline <strong>10.1</strong>, Song Section Mode <strong>0.5</strong> — change <strong>-9.6</strong> (-95.5%).
+  </p>
+
+  <h2>Per-Song results</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Song</th>
+          <th class="num">Duration (s)</th>
+          <th class="num">Sections</th>
+          <th class="num">Lyric lines</th>
+          <th class="num">Baseline mean (95% CI)</th>
+          <th class="num">Song Section Mode mean (95% CI)</th>
+          <th class="num">Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Here I Bow</td>
+          <td class="num">252.4</td>
+          <td class="num">8</td>
+          <td class="num">37</td>
+          <td class="num">4.2 [3.3, 5.0]</td>
+          <td class="num">0.9 [0.3, 1.4]</td>
+          <td class="num">-3.3 (-78.8%)</td>
+        </tr>
+        <tr>
+          <td>I Will Sing Hallelujah [我要唱哈利路亞]</td>
+          <td class="num">311.6</td>
+          <td class="num">7</td>
+          <td class="num">35</td>
+          <td class="num">5.8 [4.9, 6.6]</td>
+          <td class="num">0.0 [0.0, 0.0]</td>
+          <td class="num">-5.8 (-100.0%)</td>
+        </tr>
+        <tr>
+          <td>一切歌頌讚美</td>
+          <td class="num">382.3</td>
+          <td class="num">7</td>
+          <td class="num">28</td>
+          <td class="num">38.9 [36.9, 40.8]</td>
+          <td class="num">1.2 [0.8, 1.5]</td>
+          <td class="num">-37.7 (-97.0%)</td>
+        </tr>
+        <tr>
+          <td>何等恩典</td>
+          <td class="num">283.2</td>
+          <td class="num">7</td>
+          <td class="num">34</td>
+          <td class="num">1.7 [1.2, 2.2]</td>
+          <td class="num">0.0 [0.0, 0.0]</td>
+          <td class="num">-1.7 (-100.0%)</td>
+        </tr>
+        <tr>
+          <td>來歡呼來讚美</td>
+          <td class="num">186.2</td>
+          <td class="num">8</td>
+          <td class="num">20</td>
+          <td class="num">9.4 [8.3, 10.4]</td>
+          <td class="num">0.8 [0.4, 1.1]</td>
+          <td class="num">-8.6 (-91.9%)</td>
+        </tr>
+        <tr>
+          <td>唯有主耶穌的寶血</td>
+          <td class="num">87.1</td>
+          <td class="num">1</td>
+          <td class="num">11</td>
+          <td class="num">10.0 [9.0, 11.1]</td>
+          <td class="num">0.0 [0.0, 0.0]</td>
+          <td class="num">-10.0 (-100.0%)</td>
+        </tr>
+        <tr>
+          <td>喜樂泉源</td>
+          <td class="num">225.4</td>
+          <td class="num">8</td>
+          <td class="num">32</td>
+          <td class="num">12.9 [11.6, 14.1]</td>
+          <td class="num">1.1 [0.8, 1.4]</td>
+          <td class="num">-11.8 (-91.3%)</td>
+        </tr>
+        <tr>
+          <td>寧靜谷</td>
+          <td class="num">379.6</td>
+          <td class="num">3</td>
+          <td class="num">17</td>
+          <td class="num">4.9 [4.1, 5.7]</td>
+          <td class="num">0.0 [0.0, 0.0]</td>
+          <td class="num">-4.9 (-100.0%)</td>
+        </tr>
+        <tr>
+          <td>得勝的宣告</td>
+          <td class="num">259.5</td>
+          <td class="num">11</td>
+          <td class="num">44</td>
+          <td class="num">11.9 [10.9, 13.0]</td>
+          <td class="num">0.7 [0.4, 1.0]</td>
+          <td class="num">-11.2 (-94.0%)</td>
+        </tr>
+        <tr>
+          <td>得勝的歌</td>
+          <td class="num">314.5</td>
+          <td class="num">10</td>
+          <td class="num">46</td>
+          <td class="num">18.7 [16.3, 21.2]</td>
+          <td class="num">0.0 [0.0, 0.0]</td>
+          <td class="num">-18.7 (-100.0%)</td>
+        </tr>
+        <tr>
+          <td>讓讚美飛揚 [古典版]</td>
+          <td class="num">261.4</td>
+          <td class="num">7</td>
+          <td class="num">31</td>
+          <td class="num">2.4 [1.7, 3.0]</td>
+          <td class="num">0.8 [0.4, 1.2]</td>
+          <td class="num">-1.6 (-66.1%)</td>
+        </tr>
+        <tr>
+          <td>阿爸天父</td>
+          <td class="num">365.2</td>
+          <td class="num">17</td>
+          <td class="num">46</td>
+          <td class="num">0.0 [0.0, 0.0]</td>
+          <td class="num">0.0 [0.0, 0.0]</td>
+          <td class="num">0.0 (n/a)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+    <h2>Excluded imported Songs</h2>
+    <table>
+      <thead>
+        <tr><th>Song</th><th>Status</th><th>Reason</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>願天歡喜</td>
+          <td>failed</td>
+          <td>status=failed: upload expired: analysis never completed (orphaned upload reaped after $1 h)</td>
+        </tr>
+      </tbody>
+    </table>
+
+  <h2>Methodology</h2>
+  <div class="method">
+    <ol>
+      <li>The real <code>src/lib/audio.ts</code> <code>AudioEngine</code> is transpiled with the in-repo TypeScript compiler and executed against a fake audio clock (timer-driven <code>currentTime</code>) and a stub <code>AudioContext</code>.</li>
+      <li>Each arm runs 25 seeded <code>mulberry32</code> trials per Song with paired seeds (seed = 20261221 + songIndex * 100 + trial), identically shared between baseline and Song Section Mode arms.</li>
+      <li>Each trial simulates 600 seconds of playback (10 minutes) on the audio clock.</li>
+      <li>Jump count is the number of <code>onJump</code> events with <code>count &gt; 0</code>; the end-of-array crossfade wrap and <code>restart()</code>'s <code>count: 0</code> reset are not jumps.</li>
+      <li>Leading-silence offset δ is measured from each Song's real audio via <code>ffmpeg</code> and fed to the engine through an exact-δ synthetic buffer so the engine's own <code>estimateLeadingSilenceOffset</code> reproduces the same δ.</li>
+      <li>Statistics are computed over the 25 trials per Song per arm: mean (expected jumps), median, min, max, sample standard deviation (n − 1), and 95% confidence interval using t<sub>24</sub> (2.0639). Percent change is relative to the baseline mean; <code>n/a</code> when the baseline mean is 0.</li>
+    </ol>
+    <p>Reproduction (run from <code>application/frontend</code>):</p>
+    <pre><code>node --env-file=&lt;path-to-.env.local&gt; scripts/simulate-song-section-mode.mjs</code></pre>
+  </div>
+</body>
+</html>

@@ -151,14 +151,14 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
         <IconExpand />
       </button>
 
-      {/* Song Section Mode toggle: automatic jumps only at Song Section
-          transitions. Disabled for Songs without section data. */}
+      {/* Song Section Mode toggle: automatic jumps favor the same or similar
+          Song Section. Disabled for Songs without section data. */}
       <button
         type="button"
         onClick={onToggleSectionMode}
         disabled={!sectionModeAvailable}
         aria-pressed={sectionMode}
-        title={sectionModeAvailable ? 'Jumps only at song section transitions' : 'This song has no section data'}
+        title={sectionModeAvailable ? 'Jumps favor the same or similar song section' : 'This song has no section data'}
         className={`h-11 flex-none rounded-full border px-4 text-[13px] font-semibold transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${
           sectionMode
             ? 'border-gold-foreground bg-gold-foreground/[0.08] text-gold-foreground'

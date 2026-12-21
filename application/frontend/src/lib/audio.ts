@@ -1,6 +1,7 @@
 
 import { Beat, JumpEvent, SongSection } from './types';
 import { LyricLine } from './lrc';
+import { sectionAt, sectionType } from './sections';
 
 export const createAudioBuffer = async (file: File, audioContext: AudioContext): Promise<AudioBuffer> => {
   const arrayBuffer = await file.arrayBuffer();
@@ -49,6 +50,139 @@ export function estimateLeadingSilenceOffset(audioBuffer: AudioBuffer): number {
   return 0; // content never exceeds the threshold (pure near-silence noise)
 }
 
+const SAME_SECTION_WEIGHT = 20;
+const SAME_TYPE_WEIGHT = 5;
+
+export interface LyricAlignment {
+  lineTimes: number[];
+  lineExtent: number;
+  entryWindowSec: number;
+  exitWindowSec: number;
+  timelineOffsetSec: number;
+}
+
+/**
+ * Build the immutable lyric alignment constants once from Lyrics, the beat
+ * grid and the leading-silence offset δ: line times in array order, the LRC's
+ * own estimate of line duration (median consecutive gap, capped at 8 s so a
+ * sparse LRC cannot blanket-cover the song), the beat-scaled entry window (a
+ * fixed 0.5 s is narrower than the beat grid on slow worship songs and would
+ * starve half the Line Boundaries as landings), and the fixed 0.5 s exit
+ * window. Returns null unless there are at least two timestamped lyric lines.
+ */
+export function buildLyricAlignment(
+  lyrics: LyricLine[] | null,
+  beats: Beat[],
+  timelineOffsetSec: number
+): LyricAlignment | null {
+  if (lyrics === null || lyrics.length < 2) {
+    return null;
+  }
+  const lineTimes = lyrics.map(l => l.time);
+  const gaps: number[] = [];
+  for (let i = 1; i < lineTimes.length; i++) {
+    gaps.push(lineTimes[i] - lineTimes[i - 1]);
+  }
+  gaps.sort((a, b) => a - b);
+  const gapMid = gaps.length >> 1;
+  const medianLineGap = gaps.length % 2 ? gaps[gapMid] : (gaps[gapMid - 1] + gaps[gapMid]) / 2;
+  // Both in seconds: the 8 s cap keeps a sparse LRC (few section-marker
+  // lines, huge gaps) from blanket-covering the whole song.
+  const lineExtent = Math.min(medianLineGap, 8);
+
+  const durations = beats.map(b => b.duration).sort((a, b) => a - b);
+  const durMid = durations.length >> 1;
+  const medianBeatDuration = durations.length % 2
+    ? durations[durMid]
+    : (durations[durMid - 1] + durations[durMid]) / 2;
+  const entryWindowSec = Math.max(0.5, medianBeatDuration);
+
+  return {
+    lineTimes,
+    lineExtent,
+    entryWindowSec,
+    exitWindowSec: 0.5,
+    timelineOffsetSec,
+  };
+}
+
+/**
+ * Binary search: the index of the last line time ≤ `t`, or −1. Mirrors
+ * `lyricAt`'s lo/hi walk in lrc.ts — O(log n), no allocation.
+ */
+function lineIndexAtOrBefore(a: LyricAlignment, t: number): number {
+  let lo = 0;
+  let hi = a.lineTimes.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (a.lineTimes[mid] <= t) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
+
+/**
+ * A moment `m` on the TRIMMED analysis timeline is lyric-covered iff, on the
+ * original recording (`m + δ`), it lies within
+ * `[l − exitWindow, l + lineExtent]` of some line time `l` (issue #69 Part
+ * 2). Sung lines and their musical tails are covered; intro, mid-song
+ * instrumental breaks, and the true outro (past the final line's extent) are
+ * not — uncovered moments jump freely, exactly as a lyric-less song does.
+ */
+function isLyricCovered(a: LyricAlignment, m: number): boolean {
+  const t = m + a.timelineOffsetSec;
+  const i = lineIndexAtOrBefore(a, t + a.exitWindowSec); // latest line that could cover t
+  return i !== -1 && t <= a.lineTimes[i] + a.lineExtent;
+}
+
+/**
+ * A covered landing beat with source start `bs` is lyric-clean iff it starts
+ * at or just-before a Line Boundary: `bs + δ ∈ [l − entryWindow, l]` for
+ * some line `l`. A just-after landing would play the previous line's tail
+ * with no beginning. Uncovered landings are instrumental — always clean.
+ */
+export function isLyricEntryClean(a: LyricAlignment, beatStart: number): boolean {
+  if (!isLyricCovered(a, beatStart)) {
+    return true;
+  }
+  const t = beatStart + a.timelineOffsetSec;
+  // First line AT OR AFTER t (lower bound): the boundary the landing sits at
+  // or just-before. t ≤ l must hold; l − t ≤ entry makes it "just before".
+  let lo = 0;
+  let hi = a.lineTimes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (a.lineTimes[mid] < t) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < a.lineTimes.length && a.lineTimes[lo] - t <= a.entryWindowSec;
+}
+
+/**
+ * A covered exit moment `m` (a beat's `start + duration`) is lyric-clean iff
+ * it sits within the fixed exit window of some Line Boundary — just-started
+ * and about-to-start cuts are both acceptable; only deep mid-line cuts are
+ * suppressed. Uncovered exits are instrumental — always clean.
+ */
+export function isLyricExitClean(a: LyricAlignment, exitMoment: number): boolean {
+  if (!isLyricCovered(a, exitMoment)) {
+    return true;
+  }
+  const t = exitMoment + a.timelineOffsetSec;
+  const i = lineIndexAtOrBefore(a, t + a.exitWindowSec);
+  // i = latest line that could satisfy t ≥ l − exit; the remaining bound is
+  // t ≤ l + exit (about-to-start side).
+  return i !== -1 && t <= a.lineTimes[i] + a.exitWindowSec;
+}
+
 export class AudioEngine {
   private audioContext: AudioContext;
   private audioBuffer: AudioBuffer;
@@ -71,18 +205,14 @@ export class AudioEngine {
   private uiTimers = new Map<number, number>();
   private nextUiSeq = 0;
   private pendingJump: JumpEvent | undefined;
-  // Lyric alignment (issue #69): immutable Lyrics; null short-circuits every
-  // predicate so uploads behave exactly as before the feature existed.
-  private lyrics: LyricLine[] | null;
-  private lineTimes: number[] = [];
-  private lineExtent = 0;
-  private entryWindowMs = 500;
-  private exitWindowMs = 500;
-  private timelineOffsetSec = 0;
+  // Lyric alignment (issue #69): immutable, precomputed at construction; null
+  // short-circuits every predicate so uploads behave exactly as before.
+  private lyricAlignment: LyricAlignment | null = null;
   // Song Section Mode: immutable section data, toggleable live via
   // setSectionMode. Empty arrays mean no usable section data (mode disabled).
-  private sectionStarts: number[] = [];
-  private sectionEnds: number[] = [];
+  private sections: SongSection[] = [];
+  private sectionTypeKeys: string[] = [];
+  private beatSectionIndex: number[] = [];
   private sectionMode = false;
 
   constructor(
@@ -101,79 +231,63 @@ export class AudioEngine {
     this.onBeatChange = onBeatChange;
     this.onJump = onJump;
     this.onPlaybackStarted = onPlaybackStarted || null;
-    this.lyrics = lyrics;
     this.mainGain = this.audioContext.createGain();
     this.mainGain.connect(this.audioContext.destination);
     this.epochGain = this.audioContext.createGain();
     this.epochGain.connect(this.mainGain);
-    this.prepareAlignment(sections);
+    this.prepareAlignment(lyrics, sections);
   }
 
   /**
    * Precompute every alignment constant once at construction (issue #69
-   * spec Part 1, extended by Song Section Mode): sorted lyric line times, the
-   * LRC's own estimate of line duration (median consecutive gap, capped at
-   * 8 s so a sparse LRC cannot blanket-cover the song), the beat-scaled entry
-   * window (a fixed 0.5 s is narrower than the beat grid on slow worship
-   * songs and would starve half the Line Boundaries as landings), the fixed
-   * 0.5 s exit window, and the leading-silence offset δ between the worker's
-   * trimmed timeline and the original recording the LRC/section timestamps
-   * live on. Line/section times are compared against beats as
-   * `beat.start + δ`. All lookups later are binary searches — O(log n), no
-   * allocation, safe inside the 25 ms scheduling loop.
+   * spec Part 1, extended by Song Section Mode): the leading-silence offset δ
+   * between the worker's trimmed timeline and the original recording the
+   * LRC/section timestamps live on, the lyric alignment constants (line
+   * times, line extent, entry/exit windows; see `buildLyricAlignment`), and
+   * the per-beat Song Section index (`beat.start + δ` on the original
+   * recording timeline, matching `sectionAt`'s array-order rule for
+   * overlaps; -1 in a gap/outside every section). Line/section times are
+   * compared against beats as `beat.start + δ`. All lookups later are O(1)
+   * arrays or binary searches — no allocation, safe inside the 25 ms
+   * scheduling loop.
    * When neither valid lyrics nor valid sections exist (uploads, LRC
    * failures), everything short-circuits: no predicates, no offset scan,
    * behavior identical to a lyric-less, section-less engine.
    */
-  private prepareAlignment(rawSections: SongSection[] | null): void {
-    // Lyrics: unchanged validity bar (≥2 timestamped lines).
-    if (this.lyrics && this.lyrics.length >= 2) {
-      this.lineTimes = this.lyrics.map(l => l.time);
-      const gaps: number[] = [];
-      for (let i = 1; i < this.lineTimes.length; i++) {
-        gaps.push(this.lineTimes[i] - this.lineTimes[i - 1]);
-      }
-      gaps.sort((a, b) => a - b);
-      const gapMid = gaps.length >> 1;
-      const medianLineGap = gaps.length % 2 ? gaps[gapMid] : (gaps[gapMid - 1] + gaps[gapMid]) / 2;
-      // Both in seconds: the 8 s cap keeps a sparse LRC (few section-marker
-      // lines, huge gaps) from blanket-covering the whole song.
-      this.lineExtent = Math.min(medianLineGap, 8);
-    } else {
-      this.lyrics = null;
-    }
-
-    // Song Sections: normalize to finite entries with end > start; build the
-    // sorted boundary arrays. Malformed/empty sections behave as absent.
+  private prepareAlignment(lyrics: LyricLine[] | null, rawSections: SongSection[] | null): void {
+    // Song Sections: normalize to finite entries with end > start in their
+    // original array order. Malformed/empty sections behave as absent.
     if (rawSections && rawSections.length > 0) {
-      const starts: number[] = [];
-      const ends: number[] = [];
+      const valid: SongSection[] = [];
       for (const section of rawSections) {
         const { start, end } = section;
         if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-        starts.push(start);
-        ends.push(end);
+        valid.push(section);
       }
-      if (starts.length > 0) {
-        this.sectionStarts = starts.sort((a, b) => a - b);
-        this.sectionEnds = ends.sort((a, b) => a - b);
-      }
+      this.sections = valid;
+      this.sectionTypeKeys = valid.map(s => sectionType(s.label));
     }
 
-    if (this.lyrics === null && this.sectionStarts.length === 0) {
+    const hasLyrics = lyrics !== null && lyrics.length >= 2;
+    if (!hasLyrics && this.sections.length === 0) {
       return;
     }
 
-    const durations = this.beats.map(b => b.duration).sort((a, b) => a - b);
-    const durMid = durations.length >> 1;
-    const medianBeatDuration = durations.length % 2
-      ? durations[durMid]
-      : (durations[durMid - 1] + durations[durMid]) / 2;
-    this.entryWindowMs = Math.max(500, 1000 * medianBeatDuration);
-    this.timelineOffsetSec = estimateLeadingSilenceOffset(this.audioBuffer);
+    const deltaSec = estimateLeadingSilenceOffset(this.audioBuffer);
     if (process.env.NODE_ENV !== 'production') {
-      console.log(`[align] leading-silence offset δ = ${(this.timelineOffsetSec * 1000).toFixed(1)} ms`);
+      console.log(`[align] leading-silence offset δ = ${(deltaSec * 1000).toFixed(1)} ms`);
     }
+
+    // Lyrics: unchanged validity bar (≥2 timestamped lines).
+    this.lyricAlignment = buildLyricAlignment(lyrics, this.beats, deltaSec);
+
+    this.beatSectionIndex =
+      this.sections.length === 0
+        ? []
+        : this.beats.map(b => {
+            const s = sectionAt(this.sections, b.start + deltaSec);
+            return s ? this.sections.indexOf(s) : -1;
+          });
   }
 
   /**
@@ -182,7 +296,7 @@ export class AudioEngine {
    * decided jump are not cancelled. Enabling with no valid sections is a no-op.
    */
   public setSectionMode(enabled: boolean): void {
-    this.sectionMode = enabled && this.sectionStarts.length > 0 && this.sectionEnds.length > 0;
+    this.sectionMode = enabled && this.sections.length > 0;
   }
 
   /**
@@ -546,143 +660,6 @@ export class AudioEngine {
     }
   }
 
-  /**
-   * Binary search: the index of the last line time ≤ `t`, or −1. Mirrors
-   * `lyricAt`'s lo/hi walk in lrc.ts — O(log n), no allocation.
-   */
-  private lineIndexAtOrBefore(t: number): number {
-    let lo = 0;
-    let hi = this.lineTimes.length - 1;
-    let found = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.lineTimes[mid] <= t) {
-        found = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    return found;
-  }
-
-  /**
-   * A moment `m` on the TRIMMED analysis timeline is lyric-covered iff, on the
-   * original recording (`m + δ`), it lies within
-   * `[l − exitWindow, l + lineExtent]` of some line time `l` (issue #69 Part
-   * 2). Sung lines and their musical tails are covered; intro, mid-song
-   * instrumental breaks, and the true outro (past the final line's extent) are
-   * not — uncovered moments jump freely, exactly as a lyric-less song does.
-   */
-  private isLyricCovered(m: number): boolean {
-    if (this.lyrics === null) {
-      return false;
-    }
-    const t = m + this.timelineOffsetSec;
-    const exitSec = this.exitWindowMs / 1000;
-    const i = this.lineIndexAtOrBefore(t + exitSec); // latest line that could cover t
-    return i !== -1 && t <= this.lineTimes[i] + this.lineExtent;
-  }
-
-  /**
-   * A covered landing beat with source start `bs` is lyric-clean iff it starts
-   * at or just-before a Line Boundary: `bs + δ ∈ [l − entryWindow, l]` for
-   * some line `l`. A just-after landing would play the previous line's tail
-   * with no beginning. Uncovered landings are instrumental — always clean.
-   */
-  private isEntryClean(bs: number): boolean {
-    if (this.lyrics === null) {
-      return true;
-    }
-    if (!this.isLyricCovered(bs)) {
-      return true;
-    }
-    const t = bs + this.timelineOffsetSec;
-    const entrySec = this.entryWindowMs / 1000;
-    // First line AT OR AFTER t (lower bound): the boundary the landing sits at
-    // or just-before. t ≤ l must hold; l − t ≤ entry makes it "just before".
-    let lo = 0;
-    let hi = this.lineTimes.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.lineTimes[mid] < t) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    return lo < this.lineTimes.length && this.lineTimes[lo] - t <= entrySec;
-  }
-
-  /**
-   * A covered exit moment `m` (a beat's `start + duration`) is lyric-clean iff
-   * it sits within the fixed exit window of some Line Boundary — just-started
-   * and about-to-start cuts are both acceptable; only deep mid-line cuts are
-   * suppressed. Uncovered exits are instrumental — always clean.
-   */
-  private isExitClean(m: number): boolean {
-    if (this.lyrics === null) {
-      return true;
-    }
-    if (!this.isLyricCovered(m)) {
-      return true;
-    }
-    const t = m + this.timelineOffsetSec;
-    const exitSec = this.exitWindowMs / 1000;
-    const i = this.lineIndexAtOrBefore(t + exitSec);
-    // i = latest line that could satisfy t ≥ l − exit; the remaining bound is
-    // t ≤ l + exit (about-to-start side).
-    return i !== -1 && t <= this.lineTimes[i] + exitSec;
-  }
-
-  /**
-   * Song Section Mode entry predicate: a landing beat with source start `bs`
-   * is section-clean iff `bs + δ` lies at or just before a section start —
-   * first section start `s >= t` exists and `s − t <= entryWindow`. A
-   * just-after landing is rejected. No coverage exemption: in section mode,
-   * every landing must sit in a section entry window.
-   */
-  private isSectionEntryClean(bs: number): boolean {
-    const t = bs + this.timelineOffsetSec;
-    const entrySec = this.entryWindowMs / 1000;
-    let lo = 0;
-    let hi = this.sectionStarts.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.sectionStarts[mid] < t) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    return lo < this.sectionStarts.length && this.sectionStarts[lo] - t <= entrySec;
-  }
-
-  /**
-   * Song Section Mode exit predicate: a cut moment `m` (a beat's
-   * `start + duration`) is section-clean iff `m + δ` sits symmetrically and
-   * inclusively within the fixed exit window of some section end. No coverage
-   * exemption: every automatic cut must sit near a section boundary.
-   */
-  private isSectionExitClean(m: number): boolean {
-    const t = m + this.timelineOffsetSec;
-    const exitSec = this.exitWindowMs / 1000;
-    // First section end AT OR AFTER t − exitSec (lower bound): the earliest
-    // end that could satisfy |t − e| ≤ exit.
-    const target = t - exitSec;
-    let lo = 0;
-    let hi = this.sectionEnds.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.sectionEnds[mid] < target) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    return lo < this.sectionEnds.length && this.sectionEnds[lo] <= t + exitSec;
-  }
-
   private getJumpCandidate(beat: Beat): Beat | null {
     if (!beat.jump_candidates || beat.jump_candidates.length === 0) {
       console.log(`No jump candidates available for beat ${beat.id}.`);
@@ -691,16 +668,17 @@ export class AudioEngine {
 
     const currentIndex = this.beats.indexOf(beat);
 
-    // Exit gate first (issue #69 Part 3): if this attempt's own exit cuts
-    // mid-line, suppress before the roulette — no random draw is consumed and
-    // the caller's fall-through keeps beatsSinceLastJump counting. In Song
-    // Section Mode the exit gate is the section-end predicate instead.
-    const exitMoment = beat.start + beat.duration;
-    const exitClean = this.sectionMode
-      ? this.isSectionExitClean(exitMoment)
-      : this.isExitClean(exitMoment);
-    if (!exitClean) {
-      return null;
+    // Exit gate (issue #69 Part 3): if this attempt's own exit cuts mid-line,
+    // suppress before the roulette — no random draw is consumed and the
+    // caller's fall-through keeps beatsSinceLastJump counting. Song Section
+    // Mode bypasses lyric alignment entirely: exits are unrestricted.
+    if (!this.sectionMode) {
+      const exitMoment = beat.start + beat.duration;
+      const exitClean =
+        this.lyricAlignment === null || isLyricExitClean(this.lyricAlignment, exitMoment);
+      if (!exitClean) {
+        return null;
+      }
     }
 
     const validCandidates = beat.jump_candidates.filter(beatId => {
@@ -709,11 +687,14 @@ export class AudioEngine {
       const candidateIndex = this.beats.indexOf(candidateBeat);
       if (Math.abs(candidateIndex - currentIndex) < 16) return false;
       // Lyric alignment: the landing must start at/just-before a Line
-      // Boundary (or be instrumental). Unfiltered when lyrics are null. In
-      // Song Section Mode the section-start predicate replaces lyric alignment.
-      return this.sectionMode
-        ? this.isSectionEntryClean(candidateBeat.start)
-        : this.isEntryClean(candidateBeat.start);
+      // Boundary (or be instrumental). Unfiltered when lyrics are null. Song
+      // Section Mode bypasses lyric alignment: landings are unrestricted and
+      // section preference acts on the roulette weights below.
+      return (
+        this.sectionMode ||
+        this.lyricAlignment === null ||
+        isLyricEntryClean(this.lyricAlignment, candidateBeat.start)
+      );
     });
 
     if (validCandidates.length === 0) {
@@ -721,11 +702,29 @@ export class AudioEngine {
       return null;
     }
 
-    // Assign weights: higher weight for earlier beats (lower index)
+    const fromSection = this.sectionMode ? (this.beatSectionIndex[currentIndex] ?? -1) : -1;
+    const fromTypeKey = fromSection !== -1 ? this.sectionTypeKeys[fromSection] ?? '' : '';
+
+    // Assign weights: higher weight for earlier beats (lower index); Song
+    // Section Mode multiplies by a preference factor — same Song Section
+    // occurrence ×20, different Song Section of the same Section Type ×5,
+    // otherwise ×1 (different type or a beat outside every section).
     const candidatesWithWeights = validCandidates.map(beatId => {
       const candidateBeat = this.beats.find(b => b.id === beatId)!;
       const candidateIndex = this.beats.indexOf(candidateBeat);
-      const weight = this.beats.length - candidateIndex; // Higher for lower index
+      let weight = this.beats.length - candidateIndex; // Higher for lower index
+      if (this.sectionMode && fromSection !== -1) {
+        const toSection = this.beatSectionIndex[candidateIndex] ?? -1;
+        if (toSection === fromSection) {
+          weight *= SAME_SECTION_WEIGHT;
+        } else if (
+          toSection !== -1 &&
+          fromTypeKey !== '' &&
+          this.sectionTypeKeys[toSection] === fromTypeKey
+        ) {
+          weight *= SAME_TYPE_WEIGHT;
+        }
+      }
       return { beatId, weight };
     });
 
