@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef } from 'react';
+import { BUILD_TIME, COMMIT_SHA, SHORT_COMMIT_SHA, formatBuildTime } from '@/lib/buildInfo';
 
 const APP_DESCRIPTION = 'Infinite Worship uses song and audio characteristics to detect smooth transition points for endless remixing. Currently limited to within a song. The ultimate goal is to smoothly transition between songs!';
 
@@ -51,6 +52,14 @@ const Header: React.FC = () => {
       >
         <h2 className="type-card-title mb-3">About Infinite Worship</h2>
         <p className="text-sm leading-relaxed text-on-surface-variant">{APP_DESCRIPTION}</p>
+        <div className="mt-4 border-t border-outline-variant/60 pt-3 text-xs text-on-surface-variant">
+          <p>
+            Built <time dateTime={BUILD_TIME}>{formatBuildTime(BUILD_TIME)}</time>
+          </p>
+          <p className="mt-1">
+            Commit <code className="font-mono" title={COMMIT_SHA}>{SHORT_COMMIT_SHA}</code>
+          </p>
+        </div>
         <div className="mt-6 flex justify-end">
           <button
             type="button"
