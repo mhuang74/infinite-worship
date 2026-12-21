@@ -818,6 +818,17 @@ Environment variables (Production + Preview):
 | `AWS_REGION` | `us-west-2` |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | finalize IAM user credentials (Phase 1) — the finalize route's `SQSClient` uses the default provider chain and Vercel has no instance role |
 
+**Weekly lyrics/sections sync:** `.github/workflows/sync-sow-lyrics-sections.yml`
+runs `application/frontend/scripts/sync-sow-lyrics-sections.mjs --apply` every
+Monday. The same env names above (`DATABASE_URL`, `R2_ENDPOINT` or
+`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+`R2_PUBLIC_BASE`) plus the SOW catalog read-only values
+(`SOW_CATALOG_DATABASE_URL`, `SOW_CATALOG_R2_ENDPOINT_URL`,
+`SOW_CATALOG_R2_BUCKET`, `SOW_CATALOG_R2_ACCESS_KEY_ID`,
+`SOW_CATALOG_R2_SECRET_ACCESS_KEY`) are also required as GitHub Actions
+repository secrets for that workflow — the workflow header comment is the
+source of truth for exact secret names.
+
 **Naming trap:** the BFF reads `R2_ENDPOINT`; the worker Lambda gets
 `R2_S3_ENDPOINT` (wired by Terraform from the Cloudflare account id). Set
 `R2_ENDPOINT` only in Vercel — do not rename anything.

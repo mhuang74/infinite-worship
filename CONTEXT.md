@@ -25,11 +25,11 @@ The act of a User selecting a song from the SOW Song Catalog and adding it to th
 _Avoid_: SOW song (as a noun), catalog song (as a noun)
 
 **Imported Song**:
-A Song whose first existence came from an Import. Re-importing the same recording is free: the Analysis already exists.
+A Song whose first existence came from an Import. Re-importing the same recording is free: the Analysis already exists. An admin sync refreshes its Lyrics and Song Sections from SOW; audio and Analysis stay immutable.
 _Avoid_: SOW song (as a noun), catalog song (as a noun)
 
 **Song**:
-An audio track plus its metadata (title, duration, status), from upload or import. Immutable once ready. A Song is global infrastructure — Library membership, not Song identity, is what Users see.
+An audio track plus its metadata (title, duration, status), from upload or import. Immutable once ready, except Lyrics and Song Sections, the two mutable-from-SOW fields. A Song is global infrastructure — Library membership, not Song identity, is what Users see.
 _Avoid_: track, file, upload (as a noun)
 
 **Upload Visibility**:
@@ -61,7 +61,7 @@ The SHA-256 of a Song's audio. The key under which the Analysis is stored; ident
 _Avoid_: song hash, file hash (ambiguous with Song ID)
 
 **Lyrics**:
-Time-synced lyric lines for a Song's original linear recording, displayed one line at a time during playback, following the source position of the audio currently sounding — so they remain correct across jumps. Only Songs whose catalog recording has curated Lyrics are offered from the SOW Song Catalog.
+Time-synced lyric lines for a Song's original linear recording, displayed one line at a time during playback, following the source position of the audio currently sounding — so they remain correct across jumps. Copied at Import and refreshed from SOW by the admin sync; a Song remains playable with its previous Lyrics if the source is unusable. Only Songs whose catalog recording has curated Lyrics are offered from the SOW Song Catalog.
 _Avoid_: LRC (storage format), karaoke overlay
 
 **Line Boundary**:
@@ -69,7 +69,7 @@ The moment a Lyrics line begins on the source recording. All parsed line times c
 _Avoid_: lyric timestamp, line start time
 
 **Song Section**:
-A labelled time range of a Song's original recording, copied at Import from the SOW Recording's detected sections (the same sections that drive Song Arrangement). A Song Section may contain several Lyrics lines; uploaded Songs have none.
+A labelled time range of a Song's original recording, copied at Import from the SOW Recording's detected sections (the same sections that drive Song Arrangement) and refreshed from SOW by the admin sync; a Song keeps its previous Song Sections if the source is unusable. A Song Section may contain several Lyrics lines; uploaded Songs have none.
 _Avoid_: component, segment, scraped lyric section
 
 **Section Type**:

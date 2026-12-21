@@ -2,8 +2,12 @@ import type { SongSection } from './types';
 
 /**
  * Song Sections (Song Section preference): a Song's timed labelled sections on its
- * ORIGINAL recording timeline, copied from SOW at Import. Client/server-safe:
- * no Node or server-only imports.
+ * ORIGINAL recording timeline, copied from SOW at Import (and refreshed by
+ * the admin sync). Client/server-safe: no Node or server-only imports.
+ *
+ * Keep `parseSongSections`' normalization identical to
+ * `parseSongSectionsForSync` in `src/lib/sowCatalogSync.mjs` (the Node-side
+ * mirror used by the weekly sync CLI — a `.mjs` script cannot import this TS).
  */
 
 /**
