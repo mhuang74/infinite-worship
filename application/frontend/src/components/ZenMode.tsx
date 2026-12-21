@@ -700,7 +700,7 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
       onClick={handleOverlayClick}
       style={{ touchAction: 'none' }}
       role="dialog"
-      aria-label="Zen mode — fullscreen visualization"
+      aria-label="Fullscreen Lyrics & Visualization"
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
@@ -791,7 +791,7 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
             type="button"
             onClick={(e) => { e.stopPropagation(); handleExit(); }}
             className="grid h-11 w-11 place-items-center rounded-full border border-outline-variant bg-surface-container-high/80 text-on-surface-variant transition-opacity duration-200 hover:bg-on-surface/10"
-            aria-label="Exit zen mode"
+            aria-label="Exit fullscreen lyrics & visualization"
           >
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 19 17.59 13.41 12z" />
