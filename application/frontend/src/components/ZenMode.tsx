@@ -21,7 +21,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Beat, JumpEvent } from '@/lib/types';
-import { lyricAt, type LyricLine } from '@/lib/lrc';
+import { lyricAtBefore, type LyricLine } from '@/lib/lrc';
 import {
   LAYOUT_RING,
   MOBILE_LYRIC_COLUMN_WIDTH,
@@ -222,12 +222,17 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
   lyricsRef.current = lyrics;
 
   // The active lyric line (issue #60): keyed off the CURRENT BEAT's source
-  // position (`start` on the original recording's timeline), not wall-clock —
-  // so a jump instantly shows the line the landed beat sounds under. Empty
-  // text (Gap Placeholder) renders as a blank line: the space stays reserved,
-  // stale lyrics never linger through instrumental passages. When the Song
-  // has no usable LRC the whole surface is absent (no reserved space).
-  const activeLyric = lyrics && currentBeat ? lyricAt(lyrics, currentBeat.start) : null;
+  // interval (`start` on the original recording's timeline), not wall-clock —
+  // so a jump instantly shows the line the landed beat sounds under. The
+  // lookup cutoff is the beat's exclusive end, so a line whose timestamp falls
+  // inside this beat is snapped to this beat's start (shown up to one beat
+  // early) instead of waiting for the next beat; a line exactly at the next
+  // beat's start belongs to that next beat. Empty text (Gap Placeholder)
+  // renders as a blank line: the space stays reserved, stale lyrics never
+  // linger through instrumental passages. When the Song has no usable LRC the
+  // whole surface is absent (no reserved space).
+  const activeLyric =
+    lyrics && currentBeat ? lyricAtBefore(lyrics, currentBeat.start + currentBeat.duration) : null;
 
   const clearJumpStamps = () => {
     jumpStamps.current.clear();
