@@ -17,6 +17,7 @@ import type { LyricLine } from '@/lib/lrc';
 import { sectionAt } from '@/lib/sections';
 import { importSong, isPlayable, removeSong } from '@/lib/upload';
 import { formatClock } from '@/lib/format';
+import { DEPLOY_ENV_LABEL, IS_PRODUCTION_DEPLOY } from '@/lib/buildInfo';
 import type { Beat, Song, SongSection, JumpEvent } from '@/lib/types';
 
 const TABS = [
@@ -587,7 +588,16 @@ export default function HomePage() {
   }, [songs]);
 
   return (
-    <main className="min-h-screen w-full px-4 py-8 hero:py-12">
+    <>
+      {!IS_PRODUCTION_DEPLOY && (
+        <div
+          role="status"
+          className="sticky top-0 z-40 border-b border-outline-variant/60 bg-secondary-container px-4 py-2 text-center text-sm font-semibold tracking-wide text-on-secondary-container"
+        >
+          NON-PRODUCTION · {DEPLOY_ENV_LABEL}
+        </div>
+      )}
+      <main className="min-h-screen w-full px-4 py-8 hero:py-12">
       {/* relative: content stacks above the fixed body::before page glows */}
       <div className="relative mx-auto w-full max-w-[1080px] space-y-6 hero:space-y-8">
         <Header />
@@ -632,7 +642,7 @@ export default function HomePage() {
                         <div
                           key={i}
                           className="min-w-[1px] flex-1 animate-pulse rounded-sm bg-surface-container-highest"
-                          style={{ height: `${20 + 55 * Math.abs(Math.sin(i * 1.7))}%` }}
+                          style={{ height: `${(20 + 55 * Math.abs(Math.sin(i * 1.7))).toFixed(2)}%` }}
                         />
                       ))}
                     </div>
@@ -802,6 +812,7 @@ export default function HomePage() {
           onExit={() => setZenActive(false)}
         />
       )}
-    </main>
+      </main>
+    </>
   );
 }
