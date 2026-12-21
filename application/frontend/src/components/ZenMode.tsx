@@ -58,8 +58,9 @@ interface ZenModeProps {
    */
   lyrics: LyricLine[] | null;
   /**
-   * Current Song Section label while Song Section Mode is active, or null
-   * when the mode is off / playback is in a gap. Rendered verbatim at the top.
+   * Current Song Section label, or null when playback is in a gap / the Song
+   * has no sections. Rendered verbatim, centered 100 px above the lyric line
+   * (or top-centered when the Song has no lyrics).
    */
   currentSectionLabel?: string | null;
   /** True while audio is actually running. */
@@ -98,6 +99,9 @@ const TAU = Math.PI * 2;
  * (on wide-short windows the fit wins and the shift shrinks).
  */
 const LYRIC_RING_CENTER_Y = 0.35;
+
+/** Distance (px) the section label's center sits above the lyric line's center. */
+const SECTION_LABEL_ABOVE_LYRIC_PX = 100;
 
 /** Jewel palette order — matches the waveform's jewel bar mapping (§2.4). */
 const JEWEL_VARS = ['--jewel-ruby', '--jewel-gold', '--jewel-emerald', '--jewel-sapphire', '--jewel-amethyst', '--jewel-cyan'] as const;
@@ -663,6 +667,27 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
   }, []);
   handleExitRef.current = handleExit;
 
+  // Section label: centered 100 px above the lyric container's center, sharing
+  // its horizontal center (stacked/side/legacy anchors match the lyric overlay);
+  // top-centered fallback when the Song has no lyric line to anchor against.
+  const sectionLabelStyle: React.CSSProperties | null = lyrics
+    ? lyricPlacement.kind === 'stacked'
+      ? { left: 0, right: 0, top: lyricPlacement.bandCenterY - SECTION_LABEL_ABOVE_LYRIC_PX, transform: 'translateY(-50%)' }
+      : lyricPlacement.kind === 'side'
+        ? {
+            left: lyricPlacement.columnCenterX,
+            top: `calc(50% - ${SECTION_LABEL_ABOVE_LYRIC_PX}px)`,
+            width: MOBILE_LYRIC_COLUMN_WIDTH,
+            transform: 'translate(-50%, -50%)',
+          }
+        : {
+            left: 0,
+            right: 0,
+            top: `calc(${lyricPlacement.frac * 100}% - ${SECTION_LABEL_ABOVE_LYRIC_PX}px)`,
+            transform: 'translateY(-50%)',
+          }
+    : null;
+
   return (
     <div
       ref={overlayRef}
@@ -674,11 +699,18 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
-      {/* Current Song Section label (Song Section Mode): verbatim, small and
-          muted at the top; does not shift the ring or alter lyric layout, and
-          stays visible even when the Song has no usable lyrics. */}
+      {/* Current Song Section label: verbatim, small and muted, centered 100 px
+          above the lyric line (top-centered fallback without lyrics); does not
+          shift the ring or alter lyric layout. */}
       {currentSectionLabel !== null && (
-        <div className="pointer-events-none absolute inset-x-0 top-6 z-10 px-6 text-center">
+        <div
+          className={
+            sectionLabelStyle
+              ? 'pointer-events-none absolute z-10 px-6 text-center'
+              : 'pointer-events-none absolute inset-x-0 top-6 z-10 px-6 text-center'
+          }
+          style={sectionLabelStyle ?? undefined}
+        >
           <span className="text-[13px] font-semibold tracking-[0.04em] text-on-surface-variant">
             {currentSectionLabel}
           </span>

@@ -105,14 +105,10 @@ export default function HomePage() {
   // the Song has no LRC or it failed the ≥2-line validity bar. Kept beside
   // songData so a song switch replaces (or clears) them atomically.
   const [lyrics, setLyrics] = useState<LyricLine[] | null>(null);
-  // Song Sections of the loaded Song (Song Section Mode): imports only; null
-  // when the Song has no usable sections. Replaced/cleared atomically with
+  // Song Sections of the loaded Song (Song Section preference): imports only;
+  // null when the Song has no usable sections. Replaced/cleared atomically with
   // lyrics so a song switch never mixes metadata from two Songs.
   const [songSections, setSongSections] = useState<SongSection[] | null>(null);
-  // Song Section Mode preference (session-only React state): off by default,
-  // not persisted across reloads, not reset on Song switches — suspended and
-  // disabled for Songs without sections, resumed on a later section-capable Song.
-  const [sectionMode, setSectionMode] = useState(false);
 
   const [pollingSongId, setPollingSongId] = useState<string | null>(null);
   // Catalog card whose import POST is in flight (CTA spinner, #59).
@@ -161,13 +157,6 @@ export default function HomePage() {
   }, []);
 
   const isPlayerReady = Boolean(songData && audioFile);
-  const sectionsAvailable = isPlayerReady && songSections !== null && songSections.length > 0;
-  const sectionModeActive = sectionMode && sectionsAvailable;
-  // Ref mirror so engine construction (which does not depend on mode state)
-  // initializes the engine with the active mode; the effect below keeps the
-  // live engine in sync when the toggle changes during playback.
-  const sectionModeActiveRef = useRef(sectionModeActive);
-  sectionModeActiveRef.current = sectionModeActive;
 
   // Effect to reset counters when song changes
   useEffect(() => {
@@ -186,11 +175,9 @@ export default function HomePage() {
 
   // Current Song Section label for the status strip + Zen Mode: source
   // position actually played (raw beat.start, like the Zen lyric lookup).
-  // null in gaps / outside sections and whenever the mode is inactive.
+  // null in gaps / outside sections or when the Song has no sections.
   const currentSection =
-    sectionModeActive && currentBeat && songSections
-      ? sectionAt(songSections, currentBeat.start)
-      : null;
+    currentBeat && songSections ? sectionAt(songSections, currentBeat.start) : null;
   const currentSectionLabel = currentSection?.label ?? null;
 
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -261,7 +248,7 @@ export default function HomePage() {
           // Lyrics and Song Sections are immutable engine inputs: known before
           // the engine exists (the loader sets them in the same batched update
           // as songData/audioFile, so this effect's closure already has the
-          // values belonging to the loaded Song) — the mode toggles live below.
+          // values belonging to the loaded Song).
           audioEngineRef.current = new AudioEngine(
             audioContextRef.current,
             audioBuffer,
@@ -272,7 +259,6 @@ export default function HomePage() {
             lyrics,
             songSections,
           );
-          audioEngineRef.current.setSectionMode(sectionModeActiveRef.current);
 
           // Set initial state
           setCurrentBeat(songData.segments[0]);
@@ -304,12 +290,6 @@ export default function HomePage() {
       audioEngineRef.current?.stop();
     };
   }, [audioFile, songData, lyrics, songSections]);
-
-  // Apply Song Section Mode toggles to the live engine without rebuilding it:
-  // takes effect at the next automatic jump decision.
-  useEffect(() => {
-    audioEngineRef.current?.setSectionMode(sectionModeActive);
-  }, [sectionModeActive]);
 
   // Effect to fetch song data when a song is selected from the library.
   // Serverless stack (issue #22): load the Analysis JSON + audio blob directly
@@ -509,11 +489,6 @@ export default function HomePage() {
     }
   };
 
-  const handleToggleSectionMode = useCallback(() => {
-    if (!sectionsAvailable) return;
-    setSectionMode((prev) => !prev);
-  }, [sectionsAvailable]);
-
   const handleSeek = (progress: number) => {
     if (!audioEngineRef.current || !songData) return;
 
@@ -698,9 +673,6 @@ export default function HomePage() {
                 onJumpProbabilityChange={handleJumpProbabilityChange}
                 onEnterZen={() => setZenActive(true)}
                 zenAvailable={isPlaying}
-                sectionMode={sectionModeActive}
-                sectionModeAvailable={sectionsAvailable}
-                onToggleSectionMode={handleToggleSectionMode}
               />
             </div>
 

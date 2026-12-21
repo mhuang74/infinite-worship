@@ -284,7 +284,7 @@ export async function insertImportRow(
     ? `${publicBase}/analysis/${recording.content_hash}.json`
     : null;
   // Malformed or missing SOW sections never fail an Import: store NULL and
-  // Song Section Mode simply stays unavailable for this Song.
+  // Song Section preference simply stays inactive for this Song.
   const sections = parseSongSections(recording.sections);
   await getIwDb().query(
     `INSERT INTO songs

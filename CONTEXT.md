@@ -65,7 +65,7 @@ Time-synced lyric lines for a Song's original linear recording, displayed one li
 _Avoid_: LRC (storage format), karaoke overlay
 
 **Line Boundary**:
-The moment a Lyrics line begins on the source recording. All parsed line times count as Line Boundaries — including Gap Placeholder lines with empty text. When Song Section Mode is off, the Player's automatic jumps are lyric-aligned: a jump's cut and its landing coincide with Line Boundaries (within the alignment windows), while instrumental stretches — intro, mid-song break, outro — jump freely as before.
+The moment a Lyrics line begins on the source recording. All parsed line times count as Line Boundaries — including Gap Placeholder lines with empty text. The Player's automatic jumps are lyric-aligned: a jump's cut and its landing coincide with Line Boundaries (within the alignment windows), while instrumental stretches — intro, mid-song break, outro — jump freely as before.
 _Avoid_: lyric timestamp, line start time
 
 **Song Section**:
@@ -76,5 +76,5 @@ _Avoid_: component, segment, scraped lyric section
 The kind of a Song Section derived from its label: case-insensitive, ignoring punctuation and spacing, and without a trailing number (`Verse 1` and `verse2` are type `verse`; `pre-chorus` is `prechorus`, distinct from `chorus`).
 _Avoid_: section label, section name (the verbatim label is separate)
 
-**Song Section Mode**:
-The Player mode in which automatic jumps may leave and land anywhere in the Song, replacing Line Boundary alignment; each landing candidate's selection weight is multiplied strongly when it stays in the same Song Section and less strongly when it lands in a different Song Section of the same Section Type. User-selectable in the Player; available only for Songs with Song Sections; manual jumps remain unrestricted.
+**Song Section Preference**:
+The weighting applied to automatic jumps whenever the Song has Song Sections: jumps stay lyric-aligned, and each landing candidate's selection weight is multiplied ×20 when it stays in the same Song Section occurrence and ×5 when it lands in a different Song Section of the same Section Type. Always active for Songs with Song Sections; manual jumps remain unrestricted.

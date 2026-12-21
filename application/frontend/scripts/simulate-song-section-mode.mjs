@@ -1,15 +1,14 @@
 /**
- * Song Section Mode jump simulation report (v2).
+ * Song Section preference jump simulation report (v2).
  *
  * Simulates 10 minutes of playback of every playable Imported Song
  * (`songs.source = 'sow' AND songs.status = 'ready'`) in two randomized arms:
  *
- * - Baseline: current Player default (lyric-aligned, Song Section Mode off).
- * - Song Section Mode on: automatic jumps may exit and land anywhere in the
- *   Song; each landing candidate's selection weight is multiplied ×20 when it
- *   stays in the same Song Section occurrence, ×5 when it lands in a different
- *   Song Section of the same normalized Section Type, and ×1 otherwise; lyric
- *   alignment is bypassed while the mode is active.
+ * - Baseline: lyric alignment only (engine built without Song Sections).
+ * - Song Section preference: automatic jumps remain lyric-aligned; each
+ *   landing candidate's selection weight is multiplied ×20 when it stays in
+ *   the same Song Section occurrence, ×5 when it lands in a different Song
+ *   Section of the same normalized Section Type, and ×1 otherwise.
  *
  * Each arm runs 25 paired seeded trials per Song. The real `src/lib/audio.ts`
  * `AudioEngine` is transpiled with the in-repo TypeScript compiler and driven
@@ -214,7 +213,7 @@ async function main() {
         candidateProfile,
       });
       log(
-        `  baseline mean ${baseline.mean.toFixed(2)} vs section-mode mean ${sectionMode.mean.toFixed(2)}` +
+        `  baseline mean ${baseline.mean.toFixed(2)} vs section-preference mean ${sectionMode.mean.toFixed(2)}` +
           ` (delta ${deltaMean.toFixed(2)}, ${percentChange === null ? 'n/a' : `${percentChange.toFixed(1)}%`})` +
           ` · relations same-section ${sectionModeRelationSummary.sameSection.mean.toFixed(2)},` +
           ` same-type ${sectionModeRelationSummary.sameType.mean.toFixed(2)},` +
@@ -240,9 +239,9 @@ async function main() {
       method: {
         trialsPerSongPerMode: TRIALS,
         playbackSeconds: PLAYBACK_MS / 1000,
-        baseline: 'lyric-aligned default (Song Section Mode off)',
+        baseline: 'lyric-aligned only (engine built without Song Sections)',
         sectionMode:
-          'Song Section Mode on (section-preferred weights; exits/entries unrestricted; lyric alignment bypassed)',
+          'Song Section preference (lyric-aligned exits/entries; section-preferred weights)',
         sectionPreferenceWeights: { sameSection: 20, sameType: 5, other: 1 },
         sectionTypeNormalization:
           'lowercase; strip non-letter/number characters; strip trailing digits; fallback to stripped label if empty',
@@ -252,7 +251,7 @@ async function main() {
           other: 'outside sections or different types',
         },
         plot:
-          'Single SVG timeline chart, all Songs as lanes, x = Song position (seconds); cumulative candidate edges normalized to each Song potential total; series: potential edges, baseline lyric-aligned eligible edges, Section Mode eligible edges split into same-section/same-type/other; section bands colored by Section Type',
+          'Single SVG timeline chart, all Songs as lanes, x = Song position (seconds); cumulative candidate edges normalized to each Song potential total; series: potential edges, baseline lyric-aligned eligible edges, Song Section preference eligible edges split into same-section/same-type/other; section bands colored by Section Type',
         seedFormula: '20261221 + songIndex * 100 + trial',
         prng: 'mulberry32',
         countedEvent: 'onJump with count > 0',
@@ -415,6 +414,11 @@ function computeCandidateProfile({
       potential++;
       const candidate = resolved.beat;
       if (Math.abs(resolved.index - i) < 16) continue;
+      // Both arms apply the lyric exit/entry gates: the baseline arm has no
+      // Song Sections, while the preference arm adds section weighting over
+      // the same lyric-clean candidates.
+      const entryClean = alignment === null || isLyricEntryClean(alignment, candidate.start);
+      if (!exitClean || !entryClean) continue;
       const relation = classifySectionRelation(
         validSections,
         b.start + deltaSec,
@@ -422,12 +426,10 @@ function computeCandidateProfile({
         sectionAt,
         sectionType,
       );
+      baselineEligible++;
       if (relation === 'sameSection') sameSection++;
       else if (relation === 'sameType') sameType++;
       else other++;
-      if (exitClean && (alignment === null || isLyricEntryClean(alignment, candidate.start))) {
-        baselineEligible++;
-      }
     }
     if (potential > 0) {
       points.push({ t: b.start, potential, baselineEligible, sameSection, sameType, other });
@@ -802,9 +804,8 @@ function runTrial({
       },
       undefined,
       lyrics,
-      sections,
+      sectionMode ? sections : null,
     );
-    engine.setSectionMode(sectionMode);
     engine.play();
 
     let steps = 0;
@@ -1050,10 +1051,10 @@ function renderCandidateChart(report) {
     <strong>Series (% of potential):</strong>
     <span class="legend-item"><span class="line-swatch dashed" style="border-top-color:${CHART_SERIES_COLORS.potential}"></span>Potential jump-candidate edges (${escapeHtml(String(poolTotals.potential))} edges, 100%)</span>
     <span class="legend-item"><span class="line-swatch" style="border-top-color:${CHART_SERIES_COLORS.baseline}"></span>Baseline lyric-aligned eligible (${fmtPct(poolPct(poolTotals.baselineEligible))})</span>
-    <span class="legend-item"><span class="area-swatch" style="background:${CHART_SERIES_COLORS.sameSection};opacity:0.55"></span>Section Mode same-section (${fmtPct(poolPct(poolTotals.sameSection))})</span>
-    <span class="legend-item"><span class="area-swatch" style="background:${CHART_SERIES_COLORS.sameType};opacity:0.65"></span>Section Mode same-type (${fmtPct(poolPct(poolTotals.sameType))})</span>
-    <span class="legend-item"><span class="area-swatch" style="background:${CHART_SERIES_COLORS.other};opacity:0.65"></span>Section Mode other (${fmtPct(poolPct(poolTotals.other))})</span>
-    <span class="legend-item">Section Mode eligible total: <strong>${fmtPct(sectionModePoolPct)}</strong></span>
+    <span class="legend-item"><span class="area-swatch" style="background:${CHART_SERIES_COLORS.sameSection};opacity:0.55"></span>Section preference same-section (${fmtPct(poolPct(poolTotals.sameSection))})</span>
+    <span class="legend-item"><span class="area-swatch" style="background:${CHART_SERIES_COLORS.sameType};opacity:0.65"></span>Section preference same-type (${fmtPct(poolPct(poolTotals.sameType))})</span>
+    <span class="legend-item"><span class="area-swatch" style="background:${CHART_SERIES_COLORS.other};opacity:0.65"></span>Section preference other (${fmtPct(poolPct(poolTotals.other))})</span>
+    <span class="legend-item">Section preference eligible total: <strong>${fmtPct(sectionModePoolPct)}</strong></span>
   </div>`;
 
   const svgParts = [];
@@ -1265,7 +1266,7 @@ function renderHtml(report) {
           <td class="num">${fmtChange(baselineDelta, baselineChangePct)}</td>
         </tr>
         <tr>
-          <td>Section Mode mean jumps per 10 minutes</td>
+          <td>Section preference mean jumps per 10 minutes</td>
           <td class="num">${fmtMean(cmpAgg.previousSectionModeMean)}</td>
           <td class="num">${fmtMean(cmpAgg.newSectionModeMean)}</td>
           <td class="num">${fmtChange(cmpAgg.deltaMean, cmpAgg.percentChange)}</td>
@@ -1302,7 +1303,7 @@ ${excludedRows}
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Song Section Mode — Simulated Jumps Report (v2)</title>
+  <title>Song Section preference — Simulated Jumps Report (v2)</title>
   <style>
     :root { color-scheme: light; }
     body {
@@ -1337,13 +1338,13 @@ ${excludedRows}
   </style>
 </head>
 <body>
-  <h1>Song Section Mode — Simulated Jumps Report (v2)</h1>
+  <h1>Song Section preference — Simulated Jumps Report (v2)</h1>
   <p class="meta">Generated ${generated} · ${songCount} simulated Song${songCount === 1 ? '' : 's'} · ${report.method.trialsPerSongPerMode} trials per arm · ${report.method.playbackSeconds / 60}-minute playback window</p>
 
-  <p>Scope: ${songCount} ready Imported Song${songCount === 1 ? '' : 's'} simulated; ${report.excluded.length} failed or unusable Imported Song${report.excluded.length === 1 ? '' : 's'} listed as excluded below. Baseline is the current Player default (lyric alignment, Song Section Mode off). New Song Section Mode lets automatic jumps leave and land anywhere in the Song (bypassing lyric alignment) and weights each landing candidate ×20 when it stays in the same Song Section, ×5 when it lands in a different Song Section of the same Section Type, and ×1 otherwise. This report compares the new run with <code>${escapeHtml(comparison.previousReport)}</code>.</p>
+  <p>Scope: ${songCount} ready Imported Song${songCount === 1 ? '' : 's'} simulated; ${report.excluded.length} failed or unusable Imported Song${report.excluded.length === 1 ? '' : 's'} listed as excluded below. Baseline is lyric alignment only (the engine built without Song Sections). Song Section preference keeps automatic jumps lyric-aligned and weights each lyric-clean landing candidate ×20 when it stays in the same Song Section, ×5 when it lands in a different Song Section of the same Section Type, and ×1 otherwise. This report compares the new run with <code>${escapeHtml(comparison.previousReport)}</code>.</p>
 
   <p class="summary">
-    Aggregate expected jumps per 10 minutes: baseline <strong>${fmt1(agg.baselineMean)}</strong>, previous Song Section Mode <strong>${fmtMean(cmpAgg.previousSectionModeMean)}</strong>, new Song Section Mode <strong>${fmt1(agg.sectionModeMean)}</strong> — change new vs baseline <strong>${fmtSigned(agg.deltaMean)}</strong> (${fmtPercent(agg.percentChange)}), new vs previous <strong>${fmtSigned(cmpAgg.deltaMean)}</strong> (${fmtPercent(cmpAgg.percentChange)}). Jump relation mix (new Section Mode): same-section <strong>${fmtPct(relAgg.sameSection.percent)}</strong>, same-type <strong>${fmtPct(relAgg.sameType.percent)}</strong>, other <strong>${fmtPct(relAgg.other.percent)}</strong>.
+    Aggregate expected jumps per 10 minutes: baseline <strong>${fmt1(agg.baselineMean)}</strong>, previous Song Section Mode <strong>${fmtMean(cmpAgg.previousSectionModeMean)}</strong>, new Song Section preference <strong>${fmt1(agg.sectionModeMean)}</strong> — change new vs baseline <strong>${fmtSigned(agg.deltaMean)}</strong> (${fmtPercent(agg.percentChange)}), new vs previous <strong>${fmtSigned(cmpAgg.deltaMean)}</strong> (${fmtPercent(cmpAgg.percentChange)}). Jump relation mix (new Song Section preference): same-section <strong>${fmtPct(relAgg.sameSection.percent)}</strong>, same-type <strong>${fmtPct(relAgg.sameType.percent)}</strong>, other <strong>${fmtPct(relAgg.other.percent)}</strong>.
   </p>
 
   <h2>Jump candidate pool vs Song duration</h2>
@@ -1352,8 +1353,8 @@ ${chart.seriesLegendHtml}
   <div class="chart-wrap">
 ${chart.svg}
   </div>
-  <p class="caption">Y = cumulative candidate edges as % of each Song's total potential edges (0% at lane bottom, 100% at lane top); Section Mode classes are weights, not exclusions. Section bands sit at the top of each lane and are colored by normalized Section Type; each Song's lane width equals its duration on the shared seconds axis.</p>
-  <p>Note: Section Mode preference classes are <strong>weights, not exclusions</strong>: every edge counted in Section Mode eligibility remains selectable; only the ≥16-beat distance filter removes edges between the potential pool and Section Mode eligibility. Baseline eligibility additionally applies the lyric leave/entry gates.</p>
+  <p class="caption">Y = cumulative candidate edges as % of each Song's total potential edges (0% at lane bottom, 100% at lane top); Section preference classes are weights, not exclusions. Section bands sit at the top of each lane and are colored by normalized Section Type; each Song's lane width equals its duration on the shared seconds axis.</p>
+  <p>Note: Song Section preference classes are <strong>weights, not exclusions</strong>: every eligible edge remains selectable; the section weights only change roulette odds. Both arms apply the same lyric leave/entry gates — the baseline arm is simply the engine built without Song Sections.</p>
 
   <h2>Comparison with previous run</h2>
   <p class="meta">Previous run: <code>${escapeHtml(comparison.previousReport)}</code>${cmpAgg.previousGeneratedAt ? ` (generated ${escapeHtml(cmpAgg.previousGeneratedAt)})` : ''}.</p>
@@ -1380,7 +1381,7 @@ ${aggregateComparisonRows}
         <tr>
           <th>Song</th>
           <th class="num">Previous Section Mode mean (95% CI)</th>
-          <th class="num">New Section Mode mean (95% CI)</th>
+          <th class="num">New Song Section preference mean (95% CI)</th>
           <th class="num">Change vs previous</th>
         </tr>
       </thead>
@@ -1400,7 +1401,7 @@ ${comparisonRows}
           <th class="num">Sections</th>
           <th class="num">Lyric lines</th>
           <th class="num">Baseline mean (95% CI)</th>
-          <th class="num">New Section Mode mean (95% CI)</th>
+          <th class="num">New Song Section preference mean (95% CI)</th>
           <th class="num">Change vs baseline</th>
         </tr>
       </thead>
@@ -1410,7 +1411,7 @@ ${rows}
     </table>
   </div>
 
-  <h2>Section Mode jump relations (new run)</h2>
+  <h2>Song Section preference jump relations (new run)</h2>
   <div class="table-wrap">
     <table>
       <thead>
@@ -1435,12 +1436,12 @@ ${excludedSection}
   <div class="method">
     <ol>
       <li>The real <code>src/lib/audio.ts</code> <code>AudioEngine</code> is transpiled with the in-repo TypeScript compiler and executed against a fake audio clock (timer-driven <code>currentTime</code>) and a stub <code>AudioContext</code>.</li>
-      <li>Each arm runs ${report.method.trialsPerSongPerMode} seeded <code>mulberry32</code> trials per Song with paired seeds (seed = ${escapeHtml(report.method.seedFormula)}), identically shared between baseline and Song Section Mode arms.</li>
+      <li>Each arm runs ${report.method.trialsPerSongPerMode} seeded <code>mulberry32</code> trials per Song with paired seeds (seed = ${escapeHtml(report.method.seedFormula)}), identically shared between baseline and Song Section preference arms.</li>
       <li>Each trial simulates ${report.method.playbackSeconds} seconds of playback (${report.method.playbackSeconds / 60} minutes) on the audio clock.</li>
       <li>Jump count is the number of <code>onJump</code> events with <code>count &gt; 0</code>; the end-of-array crossfade wrap and <code>restart()</code>'s <code>count: 0</code> reset are not jumps.</li>
-      <li>New Song Section Mode rule: automatic jumps may exit and land anywhere in the Song (lyric alignment is bypassed while active). Each landing candidate's selection weight is the existing earlier-beat weight (<code>beats.length − candidateIndex</code>) multiplied by ${report.method.sectionPreferenceWeights.sameSection} for the same Song Section occurrence, ${report.method.sectionPreferenceWeights.sameType} for a different Song Section with an equal normalized Section Type, and ${report.method.sectionPreferenceWeights.other} otherwise. Relation definitions: same-section = ${escapeHtml(report.method.relationDefinition.sameSection)}; same-type = ${escapeHtml(report.method.relationDefinition.sameType)}; other = ${escapeHtml(report.method.relationDefinition.other)}.</li>
+      <li>Song Section preference rule: automatic jumps remain lyric-aligned (an unclean exit is suppressed before the roulette and an unclean landing candidate is filtered out). Each lyric-clean landing candidate's selection weight is the existing earlier-beat weight (<code>beats.length − candidateIndex</code>) multiplied by ${report.method.sectionPreferenceWeights.sameSection} for the same Song Section occurrence, ${report.method.sectionPreferenceWeights.sameType} for a different Song Section with an equal normalized Section Type, and ${report.method.sectionPreferenceWeights.other} otherwise. Relation definitions: same-section = ${escapeHtml(report.method.relationDefinition.sameSection)}; same-type = ${escapeHtml(report.method.relationDefinition.sameType)}; other = ${escapeHtml(report.method.relationDefinition.other)}.</li>
       <li>Section Type normalization: ${escapeHtml(report.method.sectionTypeNormalization)}.</li>
-      <li>Candidate pool chart: computed without random draws from each Analysis JSON's <code>jump_candidates</code>. Potential = all resolved candidate edges; Section Mode eligible = edges ≥16 beats away, classified same-section/same-type/other; baseline eligible = those edges that also pass the lyric exit/entry gates. Section Mode classes are weights, not exclusions: only the ≥16-beat distance filter removes edges between the potential pool and Section Mode eligibility; baseline eligibility additionally applies the lyric leave/entry gates.</li>
+      <li>Candidate pool chart: computed without random draws from each Analysis JSON's <code>jump_candidates</code>. Potential = all resolved candidate edges; eligible edges = those ≥16 beats away that pass the lyric exit/entry gates (both arms apply the same gates); Song Section preference classes split eligible edges into same-section/same-type/other. Section preference classes are weights, not exclusions: only the ≥16-beat distance filter and the lyric gates remove edges from the potential pool.</li>
       <li>Leading-silence offset δ is measured from each Song's real audio via <code>ffmpeg</code> and fed to the engine through an exact-δ synthetic buffer so the engine's own <code>estimateLeadingSilenceOffset</code> reproduces the same δ.</li>
       <li>Statistics are computed over the ${report.method.trialsPerSongPerMode} trials per Song per arm: mean (expected jumps), median, min, max, sample standard deviation (n − 1), and 95% confidence interval using t<sub>24</sub> (2.0639). Percent change is relative to the baseline mean in the per-Song results table, and relative to the previous run's Section Mode mean in the comparison; <code>n/a</code> when the denominator is 0 or previous data is absent.</li>
       <li>Previous-report comparison source: <code>${escapeHtml(comparison.previousReport)}</code>${cmpAgg.previousGeneratedAt ? ` (generated ${escapeHtml(cmpAgg.previousGeneratedAt)})` : ''}, matched by <code>song_id</code>; the previous files are not modified.</li>

@@ -1,7 +1,7 @@
 import type { SongSection } from './types';
 
 /**
- * Song Sections (Song Section Mode): a Song's timed labelled sections on its
+ * Song Sections (Song Section preference): a Song's timed labelled sections on its
  * ORIGINAL recording timeline, copied from SOW at Import. Client/server-safe:
  * no Node or server-only imports.
  */
