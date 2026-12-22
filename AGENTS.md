@@ -115,4 +115,4 @@ Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/do
 
 ### Vercel QA preview
 
-Point `qa-infinite-worship.michaelhuang.xyz` at a feature branch: push the branch (Vercel Git integration builds a Preview Deployment) → `vercel ls infinite-worship` for the latest preview URL → `vercel alias set <preview-deployment-url> qa-infinite-worship.michaelhuang.xyz` → verify with `vercel inspect qa-infinite-worship.michaelhuang.xyz`. See `docs/agents/vercel-qa-preview.md`.
+`qa-infinite-worship.michaelhuang.xyz` is linked to the `lazy_user_creation_and_ui_fixes` Git branch through the Vercel project domain's `gitBranch` setting; Vercel assigns the domain to the latest Preview Deployment on that branch automatically when a commit is pushed. Do **not** run `vercel alias set` for routine previews (it pins the domain to one deployment and stops branch tracking). Push the branch, wait for the Preview Deployment to be Ready, then verify `vercel inspect qa-infinite-worship.michaelhuang.xyz` points at it. To switch branches or inspect the domain's `gitBranch`, see `docs/agents/vercel-qa-preview.md`.
