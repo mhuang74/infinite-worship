@@ -58,7 +58,9 @@ export const DEFAULT_MIN_JUMP_BEATS = 8;
 export const DEFAULT_JUMP_PROBABILITY = 0.45;
 const CROSSFADE_BEATS = 16;
 const END_WINDOW_BEATS = 32;
-const MAX_CONSECUTIVE_STRETCH_PLAYS = 7;
+const MAX_CONSECUTIVE_STRETCH_PLAYS = 8;
+/** Per-landing candidate-weight decay for Landing Fatigue (0.5^count). */
+const LANDING_FATIGUE_DECAY = 0.5;
 
 export interface LyricAlignment {
   lineTimes: number[];
@@ -227,6 +229,9 @@ export class AudioEngine {
   private completedStretch: { startIndex: number; endIndex: number } | null = null;
   private completedStretchPlays = 0;
   private currentStretchStartIndex = 0;
+  // Landing Fatigue: automatic jump landings per landing beat id in this
+  // playback session; candidate weight is multiplied by 0.5^count.
+  private landingFatigue = new Map<number, number>();
 
   constructor(
     audioContext: AudioContext,
@@ -420,6 +425,7 @@ export class AudioEngine {
     this.isPlaying = false;
     this.currentBeatIndex = 0;
     this.resetStretchRepeats(0);
+    this.landingFatigue.clear();
     this.hasPlaybackStarted = false;
   }
 
@@ -588,6 +594,10 @@ export class AudioEngine {
         if (jumpCandidate) {
           const jumpCandidateIndex = this.beats.indexOf(jumpCandidate);
           this.recordStretchCompletion(this.currentBeatIndex, jumpCandidateIndex);
+          this.landingFatigue.set(
+            jumpCandidate.id,
+            (this.landingFatigue.get(jumpCandidate.id) ?? 0) + 1
+          );
           nextBeat = jumpCandidate;
           this.beatsSinceLastJump = 0;
           this.totalJumps++;
@@ -754,7 +764,7 @@ export class AudioEngine {
         this.lyricAlignment === null ||
         isLyricEntryClean(this.lyricAlignment, candidateBeat.start);
       if (!lyricClean) return false;
-      // Stretch Repeat Cap: after the seventh consecutive play of the current
+      // Stretch Repeat Cap: after the eighth consecutive play of the current
       // Played Stretch, an automatic jump may not land on its first beat.
       return !(atStretchCap && candidateIndex === this.currentStretchStartIndex);
     });
@@ -789,6 +799,8 @@ export class AudioEngine {
           weight *= SAME_TYPE_WEIGHT;
         }
       }
+      const fatigue = this.landingFatigue.get(beatId) ?? 0;
+      weight *= Math.pow(LANDING_FATIGUE_DECAY, fatigue);
       return { beatId, weight };
     });
 

@@ -1,7 +1,7 @@
 /**
  * Stretch Repeat Cap tests: automatic playback plays the same Played Stretch
- * (same first and last beat, no jumps inside) at most 7 consecutive times;
- * after the seventh play, an automatic jump may not land on that stretch's
+ * (same first and last beat, no jumps inside) at most 8 consecutive times;
+ * after the eighth play, an automatic jump may not land on that stretch's
  * first beat. Playback never stops (sequential fallthrough when no other
  * candidate remains); manual jumps bypass and reset the count.
  *
@@ -28,68 +28,67 @@ function beatsWithCandidates({ count = 200, duration = 0.5, candidatesByIndex = 
   return beats;
 }
 
-// --- 1. Cap at 7 total, then sequential fallthrough -------------------------
-// 200 beats; beat 8 jumps only to beat 0. Seven plays of stretch 0-8 sound
-// (beats 0..8 seven times), then the eighth attempt is capped: the gate draw
+// --- 1. Cap at 8 total, then sequential fallthrough -------------------------
+// 200 beats; beat 8 jumps only to beat 0. Eight plays of stretch 0-8 sound
+// (beats 0..8 eight times), then the next attempt is capped: the gate draw
 // is consumed, no roulette draw happens, and playback falls through to beat 9.
 
 {
   const beats = beatsWithCandidates({ candidatesByIndex: { 8: [0] } });
   const randoms = [];
-  for (let i = 0; i < 6; i++) randoms.push(0, 0); // six successful jumps
-  randoms.push(0); // capped seventh completion: gate draw only
+  for (let i = 0; i < 7; i++) randoms.push(0, 0); // seven successful jumps
+  randoms.push(0); // capped next completion: gate draw only
   const { engine, ctx, events } = makeEngine({ beats, randoms });
   resetDrawCount();
   engine.play();
-  const done = pumpUntil(() => ctx.sources.length >= 64);
-  assert.ok(done, 'playback reaches beat 9 after the seventh stretch');
+  const done = pumpUntil(() => ctx.sources.length >= 73);
+  assert.ok(done, 'playback reaches beat 9 after the eighth stretch');
 
   const offsets = ctx.sources.map((s) => s.offset);
   const stretch = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
-  for (let play = 0; play < 7; play++) {
+  for (let play = 0; play < 8; play++) {
     assert.deepEqual(
       offsets.slice(play * 9, play * 9 + 9),
       stretch,
       `play ${play + 1} is beats 0-8 in source order`
     );
   }
-  assert.notEqual(offsets[63], 0, 'no eighth copy of beat 0');
-  assert.equal(offsets[63], 4.5, 'after the seventh 4.0, playback continues at beat 9');
-  assert.equal(drawsConsumed(), 13, 'six gate+roulette pairs plus one gate-only capped attempt');
-  assert.equal(events.jumps.length, 6, 'only six automatic jumps fired');
+  assert.notEqual(offsets[72], 0, 'no ninth copy of beat 0');
+  assert.equal(offsets[72], 4.5, 'after the eighth 4.0, playback continues at beat 9');
+  assert.equal(drawsConsumed(), 15, 'seven gate+roulette pairs plus one gate-only capped attempt');
+  assert.equal(events.jumps.length, 7, 'only seven automatic jumps fired');
 }
 
 // --- 2. Cap chooses another candidate ----------------------------------------
-// Same seven plays, but beat 8 also has candidate 20. On the seventh
+// Same eight plays, but beat 8 also has candidate 20. On the eighth
 // completion beat 0 is filtered out before the roulette; the remaining
 // candidate 20 wins and the jump event lands on beat 20.
 
 {
   const beats = beatsWithCandidates({ candidatesByIndex: { 8: [0, 20] } });
   const randoms = [];
-  for (let i = 0; i < 6; i++) randoms.push(0, 0);
-  randoms.push(0, 0); // seventh completion: gate + roulette over remaining candidate
+  for (let i = 0; i < 8; i++) randoms.push(0, 0);
   const { engine, ctx, events } = makeEngine({ beats, randoms });
   resetDrawCount();
   engine.play();
   const done = pumpUntil(
-    () => events.jumps.length >= 7 && ctx.sources.some((s) => s.offset === 10.0)
+    () => events.jumps.length >= 8 && ctx.sources.some((s) => s.offset === 10.0)
   );
-  assert.ok(done, 'seventh completion jumps to beat 20');
+  assert.ok(done, 'eighth completion jumps to beat 20');
 
   const offsets = ctx.sources.map((s) => s.offset);
-  assert.equal(offsets.filter((o) => o === 0).length, 7, 'beat 0 played exactly 7 times');
-  assert.equal(offsets[62], 4.0, 'seventh stretch ends at beat 8');
-  assert.equal(offsets[63], 10.0, 'next source is beat 20 at offset 10.0');
-  assert.equal(events.jumps.length, 7);
-  assert.equal(events.jumps[6].to.id, 20, 'seventh jump lands on beat 20');
-  assert.equal(drawsConsumed(), 14, 'seven gate+roulette pairs');
+  assert.equal(offsets.filter((o) => o === 0).length, 8, 'beat 0 played exactly 8 times');
+  assert.equal(offsets[71], 4.0, 'eighth stretch ends at beat 8');
+  assert.equal(offsets[72], 10.0, 'next source is beat 20 at offset 10.0');
+  assert.equal(events.jumps.length, 8);
+  assert.equal(events.jumps[7].to.id, 20, 'eighth jump lands on beat 20');
+  assert.equal(drawsConsumed(), 16, 'eight gate+roulette pairs');
 }
 
 // --- 3. Alternating different stretches is not capped -----------------------
 // Stretch A = beats 0-8 (beat 8 jumps to 16); stretch B = beats 16-24 (beat 24
 // jumps to 0). The cap counts only consecutive identical Played Stretches, so
-// every alternation succeeds and beat 0 plays more than 7 total times.
+// every alternation succeeds and beat 0 plays more than 8 total times.
 
 {
   const beats = beatsWithCandidates({
@@ -108,8 +107,8 @@ function beatsWithCandidates({ count = 200, duration = 0.5, candidatesByIndex = 
     assert.equal(events.jumps[i].to.id, i % 2 === 0 ? 16 : 0, `jump ${i} lands as expected`);
   }
   assert.ok(
-    ctx.sources.filter((s) => s.offset === 0).length > 7,
-    'beat 0 plays more than 7 total times across non-consecutive stretches'
+    ctx.sources.filter((s) => s.offset === 0).length > 8,
+    'beat 0 plays more than 8 total times across non-consecutive stretches'
   );
 }
 
@@ -143,15 +142,15 @@ function beatsWithCandidates({ count = 200, duration = 0.5, candidatesByIndex = 
 }
 
 // --- 5. Manual jump bypasses the cap and resets it --------------------------
-// Reach the capped state from case 1 (seven plays of 0-8, fallthrough to beat
+// Reach the capped state from case 1 (eight plays of 0-8, fallthrough to beat
 // 9), then manually jump to beat 0. The manual jump is never cap-filtered and
 // resets the count; the next automatic completion can jump to beat 0 again.
 
 {
   const beats = beatsWithCandidates({ candidatesByIndex: { 8: [0] } });
   const randoms = [];
-  for (let i = 0; i < 6; i++) randoms.push(0, 0);
-  randoms.push(0); // capped seventh completion: gate only
+  for (let i = 0; i < 7; i++) randoms.push(0, 0);
+  randoms.push(0); // capped next completion: gate only
   const { engine, ctx, events } = makeEngine({ beats, randoms });
   resetDrawCount();
   engine.play();
@@ -159,8 +158,8 @@ function beatsWithCandidates({ count = 200, duration = 0.5, candidatesByIndex = 
     pumpUntil(() => ctx.sources.some((s) => s.offset === 4.5)),
     'reaches the capped state and falls through to beat 9'
   );
-  assert.equal(events.jumps.length, 6);
-  assert.equal(drawsConsumed(), 13);
+  assert.equal(events.jumps.length, 7);
+  assert.equal(drawsConsumed(), 15);
 
   const jumpsBefore = events.jumps.length;
   const zerosBefore = ctx.sources.filter((s) => s.offset === 0).length;
