@@ -129,7 +129,7 @@ At this scale the D1 cost curve is:
 2. **$5/month flat** if a Free cap is crossed and the account upgrades to Workers Paid. The included 25B reads/month, 50M writes/month, and 10M Worker requests/month are orders of magnitude above this workload.
 3. Variable overage only beyond roughly 833M rows read/day (25B/month), 1.67M rows written/day (50M/month), or 333k proxy requests/day (10M/month).
 
-The paid monthly formula, ignoring database-count and CPU overage at this scale, is:
+The paid monthly formula, omitting the database-count overage term because this app uses one database, is:
 
 ```
 $5
@@ -187,8 +187,8 @@ Users streaming audio in different timezones do not generate database queries du
 | Advisory locks | `pg_advisory_xact_lock` | No equivalent; redesign needed |
 | Interactive transaction | `BEGIN`/`COMMIT`/`ROLLBACK` in `addLibraryEntry` | D1 rejects transaction control; use atomic `batch()` with precomputed statements, a guarded write, or a Durable Object for read-then-branch logic |
 | First-user seeding | Count users inside transaction then seed | Needs a marker/flag inside an atomic batch or a redesigned one-time migration rule; must be tested under concurrent first writes |
-| Worker DB access | Python `psycopg` connection, commits/rollbacks | AWS Lambda has no D1 binding; call the authenticated Worker proxy over HTTP, or use the REST API for low-volume worker traffic; add timeouts/retries |
-| Migrations | `psql` SQL files | D1 migration tooling; additive `ALTER TABLE ADD COLUMN` is fine; destructive SQLite schema changes often require table rebuilds |
+| Worker DB access | Python `psycopg` connection, commits/rollbacks | AWS Lambda has no D1 binding; call the authenticated Worker proxy over HTTP; add timeouts/retries. The Cloudflare REST API remains admin-only and should not carry production worker traffic. |
+| Migrations | `psql` SQL files | Existing `psql` migrations are not replayable as-is: `ADD COLUMN IF NOT EXISTS`, `ALTER TABLE ... DROP/ADD CONSTRAINT`, and `COMMENT ON` are unsupported in SQLite/D1. Write fresh SQLite DDL or table-rebuild migrations and apply them through D1 migration tooling. |
 | SOW Catalog | Separate Neon Postgres with `DISTINCT ON`/casts | Remains on Neon; BFF keeps `pg` and two SQL dialects |
 
 ### Transaction-specific note
