@@ -101,14 +101,21 @@ function attemptJump({
 
 // --- 2. Probability boundary ------------------------------------------------
 // 200 beats: end window is [168, 184) = L−32 .. L−17. Beat 167 (L−33) uses the
-// normal gate probability (draw 0.5 fails at 0.15); beat 168 (L−32) and beat
-// 183 (L−17) pass at 100% (draw 0.999 < 1).
+// normal gate probability (default 0.45: draw 0.44 passes, draw 0.5 fails);
+// beat 168 (L−32) and beat 183 (L−17) pass at 100% (draw 0.999 < 1).
 
 {
   let t = attemptJump({ attemptIndex: 167, candidateIds: [20], randoms: [0.5] });
   assert.ok(t.done);
   assert.equal(t.events.jumps.length, 0, 'beat L−33 outside the end window fails at draw 0.5');
   assert.equal(drawsConsumed(), 1);
+
+  t = attemptJump({ attemptIndex: 167, candidateIds: [20], randoms: [0.44, 0] });
+  assert.ok(t.done);
+  assert.equal(t.events.jumps.length, 1, 'beat L−33 outside the end window passes the default 0.45 gate at draw 0.44');
+  assert.equal(t.events.jumps[0].from.id, 167);
+  assert.equal(t.events.jumps[0].to.id, 20);
+  assert.equal(drawsConsumed(), 2);
 
   t = attemptJump({ attemptIndex: 168, candidateIds: [20], randoms: [0.999, 0] });
   assert.ok(t.done);

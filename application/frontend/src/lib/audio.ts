@@ -55,6 +55,7 @@ const SAME_TYPE_WEIGHT = 5;
 export const MIN_JUMP_BEATS = 4;
 export const MAX_JUMP_BEATS = 16;
 export const DEFAULT_MIN_JUMP_BEATS = 8;
+export const DEFAULT_JUMP_PROBABILITY = 0.45;
 const CROSSFADE_BEATS = 16;
 const END_WINDOW_BEATS = 32;
 
@@ -195,7 +196,7 @@ export class AudioEngine {
   private onBeatChange: (beat: Beat) => void;
   private onJump: (jump: JumpEvent) => void;
   private onPlaybackStarted: (() => void) | null = null;
-  private jumpProbability = 0.15;
+  private jumpProbability = DEFAULT_JUMP_PROBABILITY;
   private minJumpBeats = DEFAULT_MIN_JUMP_BEATS;
   private nextBeatTime = 0;
   private currentBeatIndex = 0;

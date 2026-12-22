@@ -12,7 +12,7 @@ import SongMetadata from '@/components/SongMetadata';
 import SongLibrary from '@/components/SongLibrary';
 import CatalogBrowse from '@/components/CatalogBrowse';
 import type { CatalogSong } from '@/components/CatalogBrowse';
-import { AudioEngine, createAudioBuffer, DEFAULT_MIN_JUMP_BEATS } from '@/lib/audio';
+import { AudioEngine, createAudioBuffer, DEFAULT_JUMP_PROBABILITY, DEFAULT_MIN_JUMP_BEATS } from '@/lib/audio';
 import { loadSongForPlayback } from '@/lib/player';
 import type { LyricLine } from '@/lib/lrc';
 import { sectionAt } from '@/lib/sections';
@@ -38,7 +38,7 @@ function HomePageContent() {
   const [error, setError] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPlaybackPending, setIsPlaybackPending] = useState(false);
-  const [jumpProbability, setJumpProbability] = useState(0.15);
+  const [jumpProbability, setJumpProbability] = useState(DEFAULT_JUMP_PROBABILITY);
   const [minJumpBeats, setMinJumpBeats] = useState(DEFAULT_MIN_JUMP_BEATS);
   const [currentBeat, setCurrentBeat] = useState<Beat | null>(null);
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
