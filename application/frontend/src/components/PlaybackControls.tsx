@@ -60,7 +60,10 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
   onEnterZen,
   zenAvailable = false,
 }) => {
-  const allowedValues = React.useMemo(() => Array.from({ length: 8 }, (_, i) => 0.15 + i * 0.10), []);
+  const allowedValues = React.useMemo(
+    () => Array.from({ length: 8 }, (_, i) => Math.round((0.15 + i * 0.10) * 100) / 100),
+    []
+  );
   const snapToAllowed = React.useCallback((v: number) => {
     const clamped = Math.min(0.85, Math.max(0.15, v));
     let closest = allowedValues[0];
