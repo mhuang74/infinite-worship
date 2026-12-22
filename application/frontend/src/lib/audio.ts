@@ -786,22 +786,23 @@ export class AudioEngine {
       const candidateBeat = this.beats.find(b => b.id === beatId)!;
       const candidateIndex = this.beats.indexOf(candidateBeat);
       const remaining = this.beats.length - candidateIndex;
-      let weight = remaining * remaining; // Earlier landing beats weigh quadratically more
+      let sectionFactor = 1;
       if (fromSection !== -1) {
         const toSection = this.beatSectionIndex[candidateIndex] ?? -1;
         if (toSection === fromSection) {
-          weight *= SAME_SECTION_WEIGHT;
+          sectionFactor = SAME_SECTION_WEIGHT;
         } else if (
           toSection !== -1 &&
           fromTypeKey !== '' &&
           this.sectionTypeKeys[toSection] === fromTypeKey
         ) {
-          weight *= SAME_TYPE_WEIGHT;
+          sectionFactor = SAME_TYPE_WEIGHT;
         }
       }
       const fatigue = this.landingFatigue.get(beatId) ?? 0;
-      weight *= Math.pow(LANDING_FATIGUE_DECAY, fatigue);
-      return { beatId, weight };
+      const fatigueFactor = Math.pow(LANDING_FATIGUE_DECAY, fatigue);
+      const weight = remaining * remaining * sectionFactor * fatigueFactor;
+      return { beatId, weight, adjFactor: sectionFactor * fatigueFactor };
     });
 
     // Weighted random selection
@@ -819,10 +820,23 @@ export class AudioEngine {
     const chosenBeat = this.beats.find(b => b.id === chosenBeatId!);
 
     if (chosenBeat) {
+      const maxWeight = candidatesWithWeights.reduce((max, c) => Math.max(max, c.weight), 0);
+      const ranked = candidatesWithWeights.slice().sort((a, b) => b.weight - a.weight);
+      const contenders = ranked.slice(0, 3);
+      const chosenEntry = candidatesWithWeights.find(c => c.beatId === chosenBeat.id);
+      if (chosenEntry && !contenders.includes(chosenEntry)) {
+        contenders.push(chosenEntry);
+      }
+      const entries = contenders.map(entry => {
+        const score =
+          entry.weight === maxWeight
+            ? '100%'
+            : `${((entry.weight / maxWeight) * 100).toFixed(1)}%`;
+        const picked = entry.beatId === chosenBeat.id ? ' (picked)' : '';
+        return `${entry.beatId}[${score}, ${entry.adjFactor}]${picked}`;
+      });
       console.log(
-        `${validCandidates.length} jump candidates available for beat ${beat.id}. Probability: ${this.jumpProbability.toFixed(
-          2
-        )}. Chose beat ${chosenBeat.id}.`
+        `beat ${beat.id} will jump to chosen candidate ${chosenBeat.id}: ${entries.join(', ')}.`
       );
     }
 
