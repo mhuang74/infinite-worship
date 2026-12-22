@@ -128,6 +128,8 @@ const ARC_GLOW_LAYERS = [
 const TAU = Math.PI * 2;
 /** 12 o'clock in canvas space (y grows downward). */
 export const START_ANGLE = -Math.PI / 2;
+/** Forgiving edge margin (px) for the ring band hit area (finger-scale accuracy). */
+export const RING_HIT_FUDGE_PX = 4;
 
 /**
  * Lay out the ring: one tile per beat, sequential around the circle starting
@@ -568,6 +570,29 @@ export function TILE_DIAMETER_FOR(beatCount: number, ringRadius: number): number
   if (beatCount <= 0) return 0;
   const slotArc = (TAU * ringRadius) / beatCount;
   return Math.max(6, Math.min(TILE_MAX_DIAMETER_PX, slotArc * 0.72));
+}
+
+/**
+ * Ring tile under a client/viewport point, or null when the point misses the
+ * ring band. Screen coords (y grows downward) → the 12-o'clock-clockwise angle
+ * form LAYOUT_RING's TilePosition.angle uses (START_ANGLE = -π/2); verified
+ * round-trip by pause-jump.test.mjs.
+ */
+export function TILE_INDEX_AT(layout: RingLayout, clientX: number, clientY: number): number | null {
+  const count = layout.tiles.length;
+  if (count === 0) return null;
+  const dx = clientX - layout.center.x;
+  const dy = clientY - layout.center.y;
+  const dist = Math.hypot(dx, dy);
+  const band = TILE_DIAMETER_FOR(count, layout.radius);
+  const bandHalf = band / 2 + RING_HIT_FUDGE_PX;
+  const inner = Math.max(0, layout.radius - bandHalf);
+  const outer = layout.radius + bandHalf;
+  if (dist < inner || dist > outer) return null; // outside the ring band
+  const angle = Math.atan2(dy, dx) - START_ANGLE;
+  const norm = ((angle % TAU) + TAU) % TAU;
+  const slot = TAU / count;
+  return Math.round(norm / slot) % count;
 }
 
 export interface DrawTarget {

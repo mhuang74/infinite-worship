@@ -418,7 +418,7 @@ function HomePageContent() {
     }
   }, [isPlaying]);
 
-  // Zen mode double-tap-on-tile: route the tapped beat to the engine's real
+  // Zen mode click/tap on a ring tile: route the clicked beat to the engine's real
   // jump path (onJump → arcs + counter). No-op while paused (engine guards).
   const handleZenJumpToBeat = useCallback((beat: Beat) => {
     audioEngineRef.current?.jumpToBeat(beat);
