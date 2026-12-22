@@ -69,7 +69,7 @@ Time-synced lyric lines for a Song's original linear recording, displayed one li
 _Avoid_: LRC (storage format), karaoke overlay
 
 **Line Boundary**:
-The moment a Lyrics line begins on the source recording. All parsed line times count as Line Boundaries — including Gap Placeholder lines with empty text. Outside the Song-End Window, the Player's automatic jumps are lyric-aligned: a jump's cut and its landing coincide with Line Boundaries (within the alignment windows), while instrumental stretches — intro, mid-song break, outro — jump freely as before.
+The moment a Lyrics line begins on the source recording. All parsed line times count as Line Boundaries — including Gap Placeholder lines with empty text. Outside the Jump-Back Zone, the Player's automatic jumps are lyric-aligned: a jump's cut and its landing coincide with Line Boundaries (within the alignment windows), while instrumental stretches — intro, mid-song break, outro — jump freely as before.
 _Avoid_: lyric timestamp, line start time
 
 **Song Section**:
@@ -81,22 +81,30 @@ The kind of a Song Section derived from its label: case-insensitive, ignoring pu
 _Avoid_: section label, section name (the verbatim label is separate)
 
 **Song Section Preference**:
-The weighting applied to automatic jumps whenever the Song has Song Sections: automatic jumps remain lyric-aligned outside the Song-End Window, and each landing candidate's selection weight is multiplied ×20 when it stays in the same Song Section occurrence and ×5 when it lands in a different Song Section of the same Section Type, multiplied on top of Earlier-Song Preference. Always active for Songs with Song Sections; manual jumps remain unrestricted.
+The weighting applied to automatic jumps whenever the Song has Song Sections: automatic jumps remain lyric-aligned outside the Jump-Back Zone, and each landing candidate's selection weight is multiplied ×20 when it stays in the same Song Section occurrence and ×5 when it lands in a different Song Section of the same Section Type, multiplied on top of Earlier-Song Preference. Always active for Songs with Song Sections; manual jumps remain unrestricted.
 
 **Shortest Jump Distance**:
-The minimum beat-index distance between the leaving beat and an automatic jump's landing beat; user-tunable from 4 to 16 beats (default 8), with manual jumps unrestricted.
+The minimum beat-index distance between the leaving beat and an automatic jump's landing beat; user-controlled in whole bars (4 beats each, 1–4 bars, default 2 bars = 8 beats). Manual jumps are unrestricted by this distance.
 _Avoid_: jump range, jump size
 
-**Song-End Window**:
-The final 32 beats of a Song, where automatic jump attempts are certain and ignore the normal spacing and lyric-alignment gates; the final 16-beat crossfade is never a landing target, and playback falls through to the crossfade when no landing is eligible.
-_Avoid_: ending boost, outro mode
+**Remix Level**:
+The user-set baseline attempt probability for normal automatic jumps outside the Jump-Back Zone, displayed as a percentage (15%–85%, default 45%). Manual jumps are unrestricted by it.
+_Avoid_: jump probability, remix probability
+
+**Jump-Back Zone**:
+The configured end region of a Song, from `max(0, beatCount − jumpBackZoneBars × 4)` to the start of the Crossfade Region. Automatic attempts inside it use the user-set Jump-Back Zone Level instead of Remix Level, bypass the normal 8-beat jump-spacing check and lyric-alignment exit/entry gates, and remain subject to Shortest Jump Distance, Stretch Repeat Cap, and final-crossfade landing exclusion. They may land only on an earlier beat; playback continues sequentially to the crossfade when no earlier landing is eligible. The zone is empty when its configured start is at or after the crossfade boundary.
+_Avoid_: Song-End Window, ending boost, outro mode
+
+**Crossfade Region**:
+The final effective suffix of a Song, excluded from automatic landings and overlapped into the Song start by the song-end crossfade. Its configured nominal length is `crossfadeBars × 4` beats (1–4 bars); for each Song it is shortened down to no less than 1 bar (4 beats) to expose the latest jump-capable departure beat in the nominal suffix, and playback falls through to it when no earlier landing is eligible. It is derived from a structural per-Song scan that ignores runtime jump-spacing cooldown and Stretch Repeat Cap.
+_Avoid_: crossfade length, fade beats, effective crossfade
 
 **Earlier-Song Preference**:
 Automatic jumps weight landing candidates by the square of their remaining beats to the end of the Song, favoring landings toward the beginning over landings toward the end; multiplied with Song Section Preference.
 _Avoid_: early weighting, backward bias
 
 **Played Stretch**:
-A contiguous run of beats heard in source order, beginning at playback start or a jump landing and ending at the beat before the next jump. Two Played Stretches are the same exact stretch iff they have the same first and last beat. Pause, seek, restart, a manual jump, a stall skip, or the Song-end crossfade starts a new run.
+A contiguous run of beats heard in source order, beginning at playback start or a jump landing and ending at the beat before the next jump or location boundary. Two Played Stretches are the same exact stretch iff they have the same first and last beat. Pause, seek, restart, a manual jump, a stall skip, or the song-end crossfade starts a new run.
 _Avoid_: segment
 
 **Stretch Repeat Cap**:
@@ -104,5 +112,9 @@ Automatic playback may play the same Played Stretch at most 8 consecutive times.
 _Avoid_: segment
 
 **Landing Fatigue**:
-The accumulated disfavor of a beat as an automatic jump landing, halving its selection weight for each automatic jump that landed on it in the current playback session (1/128 after seven landings). Manual jumps do not add to it; stop or restart clears it, while pause, seek, and the Song-end crossfade preserve it.
+The accumulated disfavor of a beat as an automatic jump landing, halving its selection weight for each automatic jump that landed on it in the current playback session (1/128 after seven landings). Manual jumps do not add to it; stop or restart clears it, while pause, seek, and the song-end crossfade preserve it.
 _Avoid_: landing penalty, repeat counter (conflates with Stretch Repeat Cap)
+
+**Hot Loop**:
+Audible playback whose rolling Playback Window — the last `escapeHotLoopAfterMinutes` of audible time (1–10 minutes, default 3) — has reached the configured duration with at least half of that time in a contiguous span of source beats covering fewer than 25% of the Song's beats. While hot, automatic jump attempts on normal and Jump-Back Zone beats consume no random draw and do not jump; manual jumps remain unrestricted. Pause preserves the accumulated audible window and adds no slices for the paused gap; stop, seek, restart, a manual jump, or the start of the song-end crossfade clears it. Automatic jumps do not clear it.
+_Avoid_: trapped loop, repetition detector

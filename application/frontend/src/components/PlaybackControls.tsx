@@ -1,24 +1,51 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { MAX_JUMP_BEATS, MIN_JUMP_BEATS } from '@/lib/audio';
+import {
+  MAX_CROSSFADE_BARS,
+  MAX_ESCAPE_HOT_LOOP_MINUTES,
+  MAX_JUMP_BACK_ZONE_BARS,
+  MAX_JUMP_BACK_ZONE_LEVEL,
+  MAX_REMIX_LEVEL,
+  MAX_SHORTEST_JUMP_BARS,
+  MIN_CROSSFADE_BARS,
+  MIN_ESCAPE_HOT_LOOP_MINUTES,
+  MIN_JUMP_BACK_ZONE_BARS,
+  MIN_JUMP_BACK_ZONE_LEVEL,
+  MIN_REMIX_LEVEL,
+  MIN_SHORTEST_JUMP_BARS,
+  clampPlaybackSettings,
+  type PlaybackSettings,
+} from '@/lib/audio';
 
 interface PlaybackControlsProps {
   isPlaying: boolean;
   /** True only while the engine is starting (play clicked / autoplay); page-level song loading is shown elsewhere. */
   isPlaybackPending?: boolean;
-  jumpProbability: number;
-  minJumpBeats: number;
+  settings: PlaybackSettings;
   /** Current beat id — drives the FAB's beat-synced glow (spec §4). */
   currentBeatId?: number | null;
   onPlayPause: () => void;
   onRestart: () => void;
-  onJumpProbabilityChange: (value: number) => void;
-  onMinJumpBeatsChange: (value: number) => void;
+  onSettingsChange: (settings: PlaybackSettings) => void;
   /** Enter zen mode (disabled unless a Song is loaded and playing, #40). */
   onEnterZen?: () => void;
   /** True only when playback is actually running. */
   zenAvailable?: boolean;
+}
+
+interface SliderRowProps {
+  id: string;
+  label: string;
+  ariaLabel: string;
+  title?: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  fillPercent: number;
+  display: string;
+  onChange: (value: number) => void;
 }
 
 const IconPlay = () => (
@@ -47,45 +74,90 @@ const IconMicVocal = () => (
   </svg>
 );
 
+const REMIX_STEPS = Math.round((MAX_REMIX_LEVEL - MIN_REMIX_LEVEL) / 0.1);
+const REMIX_VALUES = Array.from(
+  { length: REMIX_STEPS + 1 },
+  (_, i) => Math.round((MIN_REMIX_LEVEL + i * 0.1) * 100) / 100
+);
+
+function snapRemixLevel(value: number): number {
+  const clamped = Math.min(MAX_REMIX_LEVEL, Math.max(MIN_REMIX_LEVEL, value));
+  let closest = REMIX_VALUES[0];
+  let minDiff = Math.abs(clamped - closest);
+  for (const allowed of REMIX_VALUES) {
+    const diff = Math.abs(clamped - allowed);
+    if (diff < minDiff) {
+      minDiff = diff;
+      closest = allowed;
+    }
+  }
+  return closest;
+}
+
+function snapPercent(value: number): number {
+  const clamped = Math.min(MAX_JUMP_BACK_ZONE_LEVEL, Math.max(MIN_JUMP_BACK_ZONE_LEVEL, value));
+  return Math.round(clamped * 10) / 10;
+}
+
+function rangeFill(value: number, min: number, max: number): number {
+  return ((value - min) / (max - min)) * 100;
+}
+
+const SliderRow: React.FC<SliderRowProps> = ({
+  id,
+  label,
+  ariaLabel,
+  title,
+  min,
+  max,
+  step,
+  value,
+  fillPercent,
+  display,
+  onChange,
+}) => (
+  <>
+    <label htmlFor={id} className="whitespace-nowrap text-[13px] text-on-surface-variant">
+      {label}
+    </label>
+    <input
+      type="range"
+      id={id}
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="md3-slider w-full min-w-0"
+      style={{ '--fill': `${fillPercent}%` } as React.CSSProperties}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      aria-label={ariaLabel}
+      title={title ?? ariaLabel}
+    />
+    <span className="min-w-[4.5rem] text-right text-sm font-semibold tabular-nums text-gold-foreground">
+      {display}
+    </span>
+  </>
+);
+
 const PlaybackControls: React.FC<PlaybackControlsProps> = ({
   isPlaying,
   isPlaybackPending = false,
-  jumpProbability,
-  minJumpBeats,
+  settings,
   currentBeatId = null,
   onPlayPause,
   onRestart,
-  onJumpProbabilityChange,
-  onMinJumpBeatsChange,
+  onSettingsChange,
   onEnterZen,
   zenAvailable = false,
 }) => {
-  const allowedValues = React.useMemo(
-    () => Array.from({ length: 8 }, (_, i) => Math.round((0.15 + i * 0.10) * 100) / 100),
-    []
-  );
-  const snapToAllowed = React.useCallback((v: number) => {
-    const clamped = Math.min(0.85, Math.max(0.15, v));
-    let closest = allowedValues[0];
-    let minDiff = Math.abs(clamped - closest);
-    for (const val of allowedValues) {
-      const d = Math.abs(clamped - val);
-      if (d < minDiff) {
-        minDiff = d;
-        closest = val;
-      }
-    }
-    return closest;
-  }, [allowedValues]);
-  const snappedProbability = snapToAllowed(jumpProbability);
-  const handleRangeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    onJumpProbabilityChange(snapToAllowed(parseFloat(e.target.value)));
-  };
-  const clampMinJump = (v: number) =>
-    Math.min(MAX_JUMP_BEATS, Math.max(MIN_JUMP_BEATS, Math.round(v)));
-  const clampedMinJump = clampMinJump(minJumpBeats);
-  const handleMinJumpChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    onMinJumpBeatsChange(clampMinJump(parseFloat(e.target.value)));
+  const current = clampPlaybackSettings(settings);
+  const remixLevel = snapRemixLevel(current.remixLevel);
+  const zoneLevel = snapPercent(current.jumpBackZoneLevel);
+  const commit = (patch: Partial<PlaybackSettings>) => {
+    onSettingsChange(clampPlaybackSettings({ ...current, ...patch }));
   };
 
   // Beat-synced glow (spec §4): pulse the FAB halo on each beat while playing.
@@ -107,7 +179,6 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
   }, [currentBeatId, isPlaying]);
 
   const remixTooltip = "How likely to jump. Usually lower value works better for fast songs with high number of jump points, and vice versa.";
-  const fillPercent = ((snappedProbability - 0.15) / (0.85 - 0.15)) * 100;
 
   return (
     <div
@@ -159,58 +230,110 @@ const PlaybackControls: React.FC<PlaybackControlsProps> = ({
         <IconMicVocal />
       </button>
 
-      {/* Unified tuning sliders on all viewports (spec §5.2); the mobile
-          <select> is gone. Row 1: remix probability. Row 2: shortest jump. */}
-      <div className="order-3 grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3.5 gap-y-3 hero:order-none hero:min-w-0 hero:flex-1">
-        <label htmlFor="jump-prob-range" className="whitespace-nowrap text-[13px] text-on-surface-variant">
-          Remix probability
-        </label>
-        <input
-          type="range"
-          id="jump-prob-range"
-          min={0.15}
-          max={0.85}
-          step={0.1}
-          value={snappedProbability}
-          onChange={handleRangeChange}
-          className="md3-slider w-full min-w-0"
-          style={{ '--fill': `${fillPercent}%` } as React.CSSProperties}
-          aria-valuemin={0.15}
-          aria-valuemax={0.85}
-          aria-valuenow={snappedProbability}
-          aria-label={remixTooltip}
-          title={remixTooltip}
-        />
-        <span className="min-w-[4.5rem] text-right text-sm font-semibold tabular-nums text-gold-foreground">
-          {Math.round(snappedProbability * 100)}%
-        </span>
+      {/* Unified tuning sliders on all viewports (spec §5.2); Remix Level is
+          always visible, the other five controls live under Advanced. */}
+      <div className="order-3 w-full hero:order-none hero:min-w-0 hero:flex-1">
+        <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3.5 gap-y-3">
+          <SliderRow
+            id="remix-level-range"
+            label="Remix Level"
+            ariaLabel="Remix Level in percent"
+            title={remixTooltip}
+            min={MIN_REMIX_LEVEL}
+            max={MAX_REMIX_LEVEL}
+            step={0.1}
+            value={remixLevel}
+            fillPercent={rangeFill(remixLevel, MIN_REMIX_LEVEL, MAX_REMIX_LEVEL)}
+            display={`${Math.round(remixLevel * 100)}%`}
+            onChange={(value) => commit({ remixLevel: snapRemixLevel(value) })}
+          />
+        </div>
 
-        <label htmlFor="jump-distance-range" className="whitespace-nowrap text-[13px] text-on-surface-variant">
-          Shortest jump
-        </label>
-        <input
-          type="range"
-          id="jump-distance-range"
-          min={MIN_JUMP_BEATS}
-          max={MAX_JUMP_BEATS}
-          step={1}
-          value={clampedMinJump}
-          onChange={handleMinJumpChange}
-          className="md3-slider w-full min-w-0"
-          style={
-            {
-              '--fill': `${((clampedMinJump - MIN_JUMP_BEATS) / (MAX_JUMP_BEATS - MIN_JUMP_BEATS)) * 100}%`,
-            } as React.CSSProperties
-          }
-          aria-valuemin={MIN_JUMP_BEATS}
-          aria-valuemax={MAX_JUMP_BEATS}
-          aria-valuenow={clampedMinJump}
-          aria-label="Shortest allowed jump distance in beats"
-          title="Shortest allowed jump distance in beats"
-        />
-        <span className="min-w-[4.5rem] text-right text-sm font-semibold tabular-nums text-gold-foreground">
-          {clampedMinJump} beats
-        </span>
+        <details className="mt-3">
+          <summary className="cursor-pointer text-[13px] text-on-surface-variant">Advanced</summary>
+          <div className="mt-3 grid grid-cols-[auto_1fr_auto] items-center gap-x-3.5 gap-y-3">
+            <SliderRow
+              id="shortest-jump-range"
+              label="Shortest jump"
+              ariaLabel="Shortest jump in bars"
+              min={MIN_SHORTEST_JUMP_BARS}
+              max={MAX_SHORTEST_JUMP_BARS}
+              step={1}
+              value={current.shortestJumpBars}
+              fillPercent={rangeFill(
+                current.shortestJumpBars,
+                MIN_SHORTEST_JUMP_BARS,
+                MAX_SHORTEST_JUMP_BARS
+              )}
+              display={`${current.shortestJumpBars} bars`}
+              onChange={(value) => commit({ shortestJumpBars: value })}
+            />
+            <SliderRow
+              id="crossfade-bars-range"
+              label="Cross-fade region length"
+              ariaLabel="Cross-fade region length in bars"
+              min={MIN_CROSSFADE_BARS}
+              max={MAX_CROSSFADE_BARS}
+              step={1}
+              value={current.crossfadeBars}
+              fillPercent={rangeFill(
+                current.crossfadeBars,
+                MIN_CROSSFADE_BARS,
+                MAX_CROSSFADE_BARS
+              )}
+              display={`${current.crossfadeBars} bars`}
+              onChange={(value) => commit({ crossfadeBars: value })}
+            />
+            <SliderRow
+              id="jump-back-zone-range"
+              label="Jump-Back Zone"
+              ariaLabel="Jump-Back Zone in bars"
+              min={MIN_JUMP_BACK_ZONE_BARS}
+              max={MAX_JUMP_BACK_ZONE_BARS}
+              step={1}
+              value={current.jumpBackZoneBars}
+              fillPercent={rangeFill(
+                current.jumpBackZoneBars,
+                MIN_JUMP_BACK_ZONE_BARS,
+                MAX_JUMP_BACK_ZONE_BARS
+              )}
+              display={`${current.jumpBackZoneBars} bars`}
+              onChange={(value) => commit({ jumpBackZoneBars: value })}
+            />
+            <SliderRow
+              id="jump-back-zone-level-range"
+              label="Jump-Back Zone Level"
+              ariaLabel="Jump-Back Zone Level in percent"
+              min={MIN_JUMP_BACK_ZONE_LEVEL}
+              max={MAX_JUMP_BACK_ZONE_LEVEL}
+              step={0.1}
+              value={zoneLevel}
+              fillPercent={rangeFill(
+                zoneLevel,
+                MIN_JUMP_BACK_ZONE_LEVEL,
+                MAX_JUMP_BACK_ZONE_LEVEL
+              )}
+              display={`${Math.round(zoneLevel * 100)}%`}
+              onChange={(value) => commit({ jumpBackZoneLevel: snapPercent(value) })}
+            />
+            <SliderRow
+              id="escape-hot-loop-range"
+              label="Escape Hot Loop After"
+              ariaLabel="Escape Hot Loop After in minutes"
+              min={MIN_ESCAPE_HOT_LOOP_MINUTES}
+              max={MAX_ESCAPE_HOT_LOOP_MINUTES}
+              step={1}
+              value={current.escapeHotLoopAfterMinutes}
+              fillPercent={rangeFill(
+                current.escapeHotLoopAfterMinutes,
+                MIN_ESCAPE_HOT_LOOP_MINUTES,
+                MAX_ESCAPE_HOT_LOOP_MINUTES
+              )}
+              display={`${current.escapeHotLoopAfterMinutes} min`}
+              onChange={(value) => commit({ escapeHotLoopAfterMinutes: value })}
+            />
+          </div>
+        </details>
       </div>
     </div>
   );
