@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import type { Song } from '@/lib/types';
-import { ensureUser, userCookieHeader, type UserIdentity } from '@/lib/user';
+import { resolveUser, userCookieHeader } from '@/lib/user';
 import { parseSongSections } from '@/lib/sections';
 
 export const dynamic = 'force-dynamic';
@@ -13,13 +13,7 @@ export const dynamic = 'force-dynamic';
  * uploaded by other Users are invisible here by design.
  */
 export async function GET(request: Request) {
-  let userIdentity: UserIdentity;
-  try {
-    userIdentity = await ensureUser(request);
-  } catch (err) {
-    console.error('GET /api/songs: user resolution failed:', err);
-    return NextResponse.json({ error: 'Database unavailable' }, { status: 503 });
-  }
+  const userIdentity = resolveUser(request);
   try {
     const db = getDb();
     const result = await db.query(
