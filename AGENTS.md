@@ -112,3 +112,7 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 ### Domain docs
 
 Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Vercel QA preview
+
+Point `qa-infinite-worship.michaelhuang.xyz` at a feature branch: push the branch (Vercel Git integration builds a Preview Deployment) → `vercel ls infinite-worship` for the latest preview URL → `vercel alias set <preview-deployment-url> qa-infinite-worship.michaelhuang.xyz` → verify with `vercel inspect qa-infinite-worship.michaelhuang.xyz`. See `docs/agents/vercel-qa-preview.md`.
