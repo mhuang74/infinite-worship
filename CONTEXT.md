@@ -94,3 +94,11 @@ _Avoid_: ending boost, outro mode
 **Earlier-Song Preference**:
 Automatic jumps weight landing candidates by the square of their remaining beats to the end of the Song, favoring landings toward the beginning over landings toward the end; multiplied with Song Section Preference.
 _Avoid_: early weighting, backward bias
+
+**Played Stretch**:
+A contiguous run of beats heard in source order, beginning at playback start or a jump landing and ending at the beat before the next jump. Two Played Stretches are the same exact stretch iff they have the same first and last beat. Pause, seek, restart, a manual jump, a stall skip, or the Song-end crossfade starts a new run.
+_Avoid_: segment
+
+**Stretch Repeat Cap**:
+Automatic playback may play the same Played Stretch at most 7 consecutive times. After the seventh consecutive play ends, an automatic jump may not land on that stretch's first beat. If no other eligible jump candidate remains, playback continues sequentially to the next beat. Manual jumps ignore the cap and reset the repeat count.
+_Avoid_: segment
