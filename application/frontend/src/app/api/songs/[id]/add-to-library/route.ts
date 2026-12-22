@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { ensureUser, userCookieHeader, type UserIdentity } from '@/lib/user';
+import { addLibraryEntry, resolveUser, userCookieHeader } from '@/lib/user';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,13 +22,7 @@ export async function POST(
 ): Promise<NextResponse> {
   const { id } = await params;
 
-  let userIdentity: UserIdentity;
-  try {
-    userIdentity = await ensureUser(request);
-  } catch (err) {
-    console.error(`POST songs/${id}/add-to-library: user resolution failed:`, err);
-    return NextResponse.json({ error: 'Database unavailable' }, { status: 503 });
-  }
+  const userIdentity = resolveUser(request);
 
   try {
     const db = getDb();
@@ -48,11 +42,7 @@ export async function POST(
     }
 
     try {
-      await db.query(
-        `INSERT INTO library_entries (user_id, song_id) VALUES ($1, $2)
-         ON CONFLICT (user_id, song_id) DO NOTHING`,
-        [userIdentity.userId, id],
-      );
+      await addLibraryEntry(userIdentity.userId, id);
     } catch (err) {
       console.error(`POST songs/${id}/add-to-library: insert failed:`, err);
       return NextResponse.json({ error: 'Failed to add song to library' }, { status: 500 });

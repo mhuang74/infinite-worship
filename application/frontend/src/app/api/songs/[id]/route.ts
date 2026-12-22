@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { ensureUser, userCookieHeader, type UserIdentity } from '@/lib/user';
+import { resolveUser, userCookieHeader } from '@/lib/user';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,13 +21,7 @@ export async function DELETE(
 ): Promise<NextResponse> {
   const { id } = await params;
 
-  let userIdentity: UserIdentity;
-  try {
-    userIdentity = await ensureUser(request);
-  } catch (err) {
-    console.error(`DELETE songs/${id}: user resolution failed:`, err);
-    return NextResponse.json({ error: 'Database unavailable' }, { status: 503 });
-  }
+  const userIdentity = resolveUser(request);
 
   try {
     const result = await getDb().query(

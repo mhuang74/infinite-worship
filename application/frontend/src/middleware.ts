@@ -8,10 +8,11 @@ import { NextResponse, type NextRequest } from 'next/server';
  * Set-Cookie — library state could land on a discarded user.
  *
  * Edge runtime: cookie minting ONLY — no database here (`pg` cannot load on
- * the Edge). Route handlers still call ensureUser() for the DB-side
- * identity/seed work and re-set the cookie whenever they minted the ID
- * themselves (requests that bypassed this middleware, e.g. direct API
- * calls).
+ * the Edge). Route handlers call resolveUser() to resolve (or mint) the
+ * cookie value, and addLibraryEntry() creates the `users` row lazily on the
+ * first membership write; routes re-set the cookie whenever they minted
+ * the ID themselves (requests that bypassed this middleware, e.g. direct
+ * API calls).
  */
 
 const USER_COOKIE = 'iw_uid';

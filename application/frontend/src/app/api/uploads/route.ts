@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getR2Config, presignPut } from '@/lib/r2';
 import { getDb } from '@/lib/db';
 import { contentHashFromSongId } from '@/lib/songId';
-import { ensureUser, userCookieHeader, type UserIdentity } from '@/lib/user';
+import { addLibraryEntry, resolveUser, userCookieHeader } from '@/lib/user';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,13 +21,7 @@ export const dynamic = 'force-dynamic';
  * decides whether analysis is needed.
  */
 export async function POST(request: Request) {
-  let userIdentity: UserIdentity;
-  try {
-    userIdentity = await ensureUser(request);
-  } catch (err) {
-    console.error('POST /api/uploads: user resolution failed:', err);
-    return NextResponse.json({ error: 'Database unavailable' }, { status: 503 });
-  }
+  const userIdentity = resolveUser(request);
 
   let body: { song_id?: string; title?: string; contentType?: string };
   try {
@@ -78,12 +72,9 @@ export async function POST(request: Request) {
       [song_id, title, audio_url, contentHashFromSongId(song_id)],
     );
     // The Library entry is the user-visible fact (issue #63): uploading puts
-    // the Song in YOUR Library, nobody else's. Idempotent on re-upload.
-    await db.query(
-      `INSERT INTO library_entries (user_id, song_id) VALUES ($1, $2)
-       ON CONFLICT (user_id, song_id) DO NOTHING`,
-      [userIdentity.userId, song_id],
-    );
+    // the Song in YOUR Library, nobody else's. Idempotent on re-upload. The
+    // User row is created lazily in the same transaction.
+    await addLibraryEntry(userIdentity.userId, song_id);
 
     const response = NextResponse.json({ song_id, upload_url, key, audio_url });
     if (userIdentity.minted) {

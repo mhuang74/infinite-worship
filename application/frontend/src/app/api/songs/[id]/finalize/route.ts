@@ -26,7 +26,7 @@ import { NextResponse } from 'next/server';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { getR2Config, r2HeadObject } from '@/lib/r2';
 import { getDb } from '@/lib/db';
-import { ensureUser, userCookieHeader, type UserIdentity } from '@/lib/user';
+import { resolveUser, userCookieHeader } from '@/lib/user';
 
 export const runtime = 'nodejs';
 
@@ -47,16 +47,7 @@ export async function POST(
 ): Promise<NextResponse> {
   const { id } = await params;
 
-  let userIdentity: UserIdentity;
-  try {
-    userIdentity = await ensureUser(request);
-  } catch (err) {
-    console.error(`finalize ${id}: user resolution failed`, err);
-    return NextResponse.json(
-      { error: 'Database unavailable' },
-      { status: 503 },
-    );
-  }
+  const userIdentity = resolveUser(request);
 
   if (!process.env.SQS_QUEUE_URL) {
     return NextResponse.json(

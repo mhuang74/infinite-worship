@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import {
   isSowCatalogEnabled,
 } from '@/lib/sowCatalog';
-import { getDb } from '@/lib/db';
 import {
   copyRecording,
   enqueueAnalysis,
@@ -18,7 +17,7 @@ import {
   type ImportResponse,
   type ResolvedRecording,
 } from '@/lib/sowImport';
-import { ensureUser, userCookieHeader, type UserIdentity } from '@/lib/user';
+import { addLibraryEntry, resolveUser, userCookieHeader } from '@/lib/user';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,23 +65,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
-  let userIdentity: UserIdentity;
-  try {
-    userIdentity = await ensureUser(request);
-  } catch (err) {
-    console.error('import: user resolution failed:', err);
-    return NextResponse.json({ error: 'Database unavailable' }, { status: 503 });
-  }
+  const userIdentity = resolveUser(request);
 
   /** Add the Library entry for the User importing (issue #63): Import =
    * membership, on every outcome where the Song row exists. Idempotent —
    * re-importing a Song already in the Library is a pure no-op. */
   const addEntry = async (songId: string): Promise<void> => {
-    await getDb().query(
-      `INSERT INTO library_entries (user_id, song_id) VALUES ($1, $2)
-       ON CONFLICT (user_id, song_id) DO NOTHING`,
-      [userIdentity.userId, songId],
-    );
+    await addLibraryEntry(userIdentity.userId, songId);
   };
 
   /** Stamp Set-Cookie on success responses when this request minted the ID. */

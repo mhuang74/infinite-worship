@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import type { Song } from '@/lib/types';
-import { ensureUser, userCookieHeader, type UserIdentity } from '@/lib/user';
+import { resolveUser, userCookieHeader } from '@/lib/user';
 import { parseSongSections } from '@/lib/sections';
 
 export const dynamic = 'force-dynamic';
@@ -16,13 +16,7 @@ export const dynamic = 'force-dynamic';
  * missing q returns the full list rather than an error.
  */
 export async function GET(request: Request) {
-  let userIdentity: UserIdentity;
-  try {
-    userIdentity = await ensureUser(request);
-  } catch (err) {
-    console.error('GET /api/songs/search: user resolution failed:', err);
-    return NextResponse.json({ error: 'Database unavailable' }, { status: 503 });
-  }
+  const userIdentity = resolveUser(request);
   try {
     const q = new URL(request.url).searchParams.get('q') ?? '';
     const db = getDb();
