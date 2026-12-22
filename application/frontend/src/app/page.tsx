@@ -12,7 +12,13 @@ import SongMetadata from '@/components/SongMetadata';
 import SongLibrary from '@/components/SongLibrary';
 import CatalogBrowse from '@/components/CatalogBrowse';
 import type { CatalogSong } from '@/components/CatalogBrowse';
-import { AudioEngine, createAudioBuffer, DEFAULT_JUMP_PROBABILITY, DEFAULT_MIN_JUMP_BEATS } from '@/lib/audio';
+import {
+  AudioEngine,
+  createAudioBuffer,
+  DEFAULT_PLAYBACK_SETTINGS,
+  clampPlaybackSettings,
+  type PlaybackSettings,
+} from '@/lib/audio';
 import { loadSongForPlayback } from '@/lib/player';
 import type { LyricLine } from '@/lib/lrc';
 import { sectionAt } from '@/lib/sections';
@@ -38,8 +44,7 @@ function HomePageContent() {
   const [error, setError] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPlaybackPending, setIsPlaybackPending] = useState(false);
-  const [jumpProbability, setJumpProbability] = useState(DEFAULT_JUMP_PROBABILITY);
-  const [minJumpBeats, setMinJumpBeats] = useState(DEFAULT_MIN_JUMP_BEATS);
+  const [playbackSettings, setPlaybackSettings] = useState<PlaybackSettings>(DEFAULT_PLAYBACK_SETTINGS);
   const [currentBeat, setCurrentBeat] = useState<Beat | null>(null);
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedSongName, setSelectedSongName] = useState<string | null>(null);
@@ -203,10 +208,10 @@ function HomePageContent() {
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioEngineRef = useRef<AudioEngine | null>(null);
-  // Mirror both tuning values so the async engine-creation effect applies the
+  // Mirror playback settings so the async engine-creation effect applies the
   // current slider settings without taking them as dependencies.
-  const jumpSettingsRef = useRef({ jumpProbability, minJumpBeats });
-  jumpSettingsRef.current = { jumpProbability, minJumpBeats };
+  const playbackSettingsRef = useRef<PlaybackSettings>(playbackSettings);
+  playbackSettingsRef.current = playbackSettings;
 
   // Effect to create or destroy the AudioEngine instance when a song is loaded/unloaded
   useEffect(() => {
@@ -284,8 +289,7 @@ function HomePageContent() {
             lyrics,
             songSections,
           );
-          audioEngineRef.current.setJumpProbability(jumpSettingsRef.current.jumpProbability);
-          audioEngineRef.current.setMinJumpBeats(jumpSettingsRef.current.minJumpBeats);
+          audioEngineRef.current.setPlaybackSettings(playbackSettingsRef.current);
 
           // Set initial state
           setCurrentBeat(songData.segments[0]);
@@ -570,17 +574,12 @@ function HomePageContent() {
     setTotalPlayingTimeSec(0);
   };
 
-  const handleJumpProbabilityChange = (value: number) => {
-    setJumpProbability(value);
+  const handlePlaybackSettingsChange = (settings: PlaybackSettings) => {
+    const clamped = clampPlaybackSettings(settings);
+    playbackSettingsRef.current = clamped;
+    setPlaybackSettings(clamped);
     if (audioEngineRef.current) {
-      audioEngineRef.current.setJumpProbability(value);
-    }
-  };
-
-  const handleMinJumpBeatsChange = (value: number) => {
-    setMinJumpBeats(value);
-    if (audioEngineRef.current) {
-      audioEngineRef.current.setMinJumpBeats(value);
+      audioEngineRef.current.setPlaybackSettings(clamped);
     }
   };
 
@@ -839,13 +838,11 @@ function HomePageContent() {
               <PlaybackControls
                 isPlaying={isPlaying}
                 isPlaybackPending={isPlaybackPending}
-                jumpProbability={jumpProbability}
-                minJumpBeats={minJumpBeats}
+                settings={playbackSettings}
                 currentBeatId={currentBeat?.id ?? null}
                 onPlayPause={handlePlayPause}
                 onRestart={handleRestart}
-                onJumpProbabilityChange={handleJumpProbabilityChange}
-                onMinJumpBeatsChange={handleMinJumpBeatsChange}
+                onSettingsChange={handlePlaybackSettingsChange}
                 onEnterZen={() => setZenActive(true)}
                 zenAvailable={isPlaying}
               />

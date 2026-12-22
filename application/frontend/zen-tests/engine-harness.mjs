@@ -179,7 +179,14 @@ export function section(label, start, end) {
   return { label, start, end };
 }
 
-export function makeEngine({ beats, lyrics = null, sections = null, buffer, randoms = [] }) {
+export function makeEngine({
+  beats,
+  lyrics = null,
+  sections = null,
+  buffer,
+  randoms = [],
+  settings,
+}) {
   resetClock();
   setRandomScript(randoms);
   const ctx = new FakeAudioContext();
@@ -194,6 +201,9 @@ export function makeEngine({ beats, lyrics = null, sections = null, buffer, rand
     lyrics,
     sections
   );
+  if (settings) {
+    engine.setPlaybackSettings(settings);
+  }
   return { engine, ctx, events };
 }
 
@@ -225,6 +235,16 @@ const lrcMod = await import(pathToFileURL(lrcFile).href);
 export const lyricAt = lrcMod.lyricAt;
 export const lyricAtBefore = lrcMod.lyricAtBefore;
 
+const hotLoopSource = readFileSync(path.join(frontend, 'src/lib/hotLoop.ts'), 'utf8');
+const hotLoopOut = ts.transpileModule(hotLoopSource, { compilerOptions });
+const hotLoopFile = path.join(dir, 'hotLoop.js');
+writeFileSync(hotLoopFile, hotLoopOut.outputText);
+const hotLoopMod = await import(pathToFileURL(hotLoopFile).href);
+export const DEFAULT_HOT_LOOP_WINDOW_SECONDS = hotLoopMod.DEFAULT_HOT_LOOP_WINDOW_SECONDS;
+export const HOT_LOOP_HALF_SPAN_FRACTION = hotLoopMod.HOT_LOOP_HALF_SPAN_FRACTION;
+export const isHotLoopWindow = hotLoopMod.isHotLoopWindow;
+export const HotLoopTracker = hotLoopMod.HotLoopTracker;
+
 const source = readFileSync(path.join(frontend, 'src/lib/audio.ts'), 'utf8');
 const out = ts.transpileModule(source, { compilerOptions });
 const file = path.join(dir, 'audio.js');
@@ -233,4 +253,20 @@ const audioUrl = pathToFileURL(file).href;
 
 const mod = await import(audioUrl);
 export const AudioEngine = mod.AudioEngine;
+export const DEFAULT_JUMP_POLICY = mod.DEFAULT_JUMP_POLICY;
+export const DEFAULT_PLAYBACK_SETTINGS = mod.DEFAULT_PLAYBACK_SETTINGS;
+export const clampPlaybackSettings = mod.clampPlaybackSettings;
+export const BEATS_PER_BAR = mod.BEATS_PER_BAR;
+export const MIN_REMIX_LEVEL = mod.MIN_REMIX_LEVEL;
+export const MAX_REMIX_LEVEL = mod.MAX_REMIX_LEVEL;
+export const MIN_SHORTEST_JUMP_BARS = mod.MIN_SHORTEST_JUMP_BARS;
+export const MAX_SHORTEST_JUMP_BARS = mod.MAX_SHORTEST_JUMP_BARS;
+export const MIN_CROSSFADE_BARS = mod.MIN_CROSSFADE_BARS;
+export const MAX_CROSSFADE_BARS = mod.MAX_CROSSFADE_BARS;
+export const MIN_JUMP_BACK_ZONE_BARS = mod.MIN_JUMP_BACK_ZONE_BARS;
+export const MAX_JUMP_BACK_ZONE_BARS = mod.MAX_JUMP_BACK_ZONE_BARS;
+export const MIN_JUMP_BACK_ZONE_LEVEL = mod.MIN_JUMP_BACK_ZONE_LEVEL;
+export const MAX_JUMP_BACK_ZONE_LEVEL = mod.MAX_JUMP_BACK_ZONE_LEVEL;
+export const MIN_ESCAPE_HOT_LOOP_MINUTES = mod.MIN_ESCAPE_HOT_LOOP_MINUTES;
+export const MAX_ESCAPE_HOT_LOOP_MINUTES = mod.MAX_ESCAPE_HOT_LOOP_MINUTES;
 export const estimateLeadingSilenceOffset = mod.estimateLeadingSilenceOffset;

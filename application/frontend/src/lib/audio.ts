@@ -2,6 +2,7 @@
 import { Beat, JumpEvent, SongSection } from './types';
 import { LyricLine } from './lrc';
 import { sectionAt, sectionType } from './sections';
+import { HotLoopTracker } from './hotLoop';
 
 export const createAudioBuffer = async (file: File, audioContext: AudioContext): Promise<AudioBuffer> => {
   const arrayBuffer = await file.arrayBuffer();
@@ -52,15 +53,125 @@ export function estimateLeadingSilenceOffset(audioBuffer: AudioBuffer): number {
 
 const SAME_SECTION_WEIGHT = 20;
 const SAME_TYPE_WEIGHT = 5;
-export const MIN_JUMP_BEATS = 4;
-export const MAX_JUMP_BEATS = 16;
-export const DEFAULT_MIN_JUMP_BEATS = 8;
-export const DEFAULT_JUMP_PROBABILITY = 0.45;
-const CROSSFADE_BEATS = 16;
-const END_WINDOW_BEATS = 32;
 const MAX_CONSECUTIVE_STRETCH_PLAYS = 8;
 /** Per-landing candidate-weight decay for Landing Fatigue (0.5^count). */
 const LANDING_FATIGUE_DECAY = 0.5;
+
+export const BEATS_PER_BAR = 4;
+export const MIN_REMIX_LEVEL = 0.15;
+export const MAX_REMIX_LEVEL = 0.85;
+export const MIN_SHORTEST_JUMP_BARS = 1;
+export const MAX_SHORTEST_JUMP_BARS = 4;
+export const MIN_CROSSFADE_BARS = 1;
+export const MAX_CROSSFADE_BARS = 4;
+export const MIN_JUMP_BACK_ZONE_BARS = 1;
+export const MAX_JUMP_BACK_ZONE_BARS = 16;
+export const MIN_JUMP_BACK_ZONE_LEVEL = 0;
+export const MAX_JUMP_BACK_ZONE_LEVEL = 1;
+export const MIN_ESCAPE_HOT_LOOP_MINUTES = 1;
+export const MAX_ESCAPE_HOT_LOOP_MINUTES = 10;
+
+export interface PlaybackSettings {
+  remixLevel: number;
+  shortestJumpBars: number;
+  crossfadeBars: number;
+  jumpBackZoneBars: number;
+  jumpBackZoneLevel: number;
+  escapeHotLoopAfterMinutes: number;
+}
+
+export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = {
+  remixLevel: 0.45,
+  shortestJumpBars: 2,
+  crossfadeBars: 4,
+  jumpBackZoneBars: 8,
+  jumpBackZoneLevel: 0.9,
+  escapeHotLoopAfterMinutes: 3,
+};
+
+function clampSetting(
+  value: number,
+  min: number,
+  max: number,
+  fallback: number,
+  integer: boolean
+): number {
+  if (!Number.isFinite(value)) return fallback;
+  const rounded = integer ? Math.round(value) : value;
+  return Math.min(max, Math.max(min, rounded));
+}
+
+export function clampPlaybackSettings(settings: PlaybackSettings): PlaybackSettings {
+  const s = settings ?? DEFAULT_PLAYBACK_SETTINGS;
+  return {
+    remixLevel: clampSetting(
+      s.remixLevel,
+      MIN_REMIX_LEVEL,
+      MAX_REMIX_LEVEL,
+      DEFAULT_PLAYBACK_SETTINGS.remixLevel,
+      false
+    ),
+    shortestJumpBars: clampSetting(
+      s.shortestJumpBars,
+      MIN_SHORTEST_JUMP_BARS,
+      MAX_SHORTEST_JUMP_BARS,
+      DEFAULT_PLAYBACK_SETTINGS.shortestJumpBars,
+      true
+    ),
+    crossfadeBars: clampSetting(
+      s.crossfadeBars,
+      MIN_CROSSFADE_BARS,
+      MAX_CROSSFADE_BARS,
+      DEFAULT_PLAYBACK_SETTINGS.crossfadeBars,
+      true
+    ),
+    jumpBackZoneBars: clampSetting(
+      s.jumpBackZoneBars,
+      MIN_JUMP_BACK_ZONE_BARS,
+      MAX_JUMP_BACK_ZONE_BARS,
+      DEFAULT_PLAYBACK_SETTINGS.jumpBackZoneBars,
+      true
+    ),
+    jumpBackZoneLevel: clampSetting(
+      s.jumpBackZoneLevel,
+      MIN_JUMP_BACK_ZONE_LEVEL,
+      MAX_JUMP_BACK_ZONE_LEVEL,
+      DEFAULT_PLAYBACK_SETTINGS.jumpBackZoneLevel,
+      false
+    ),
+    escapeHotLoopAfterMinutes: clampSetting(
+      s.escapeHotLoopAfterMinutes,
+      MIN_ESCAPE_HOT_LOOP_MINUTES,
+      MAX_ESCAPE_HOT_LOOP_MINUTES,
+      DEFAULT_PLAYBACK_SETTINGS.escapeHotLoopAfterMinutes,
+      true
+    ),
+  };
+}
+
+export interface JumpPolicy {
+  remainingWeight: 'quadratic' | 'uniform';
+  sameSectionWeight: number;
+  sameTypeWeight: number;
+  landingFatigueDecay: number;
+  maxConsecutiveStretchPlays: number;
+  localExposure: { radiusBeats: number; decay: number } | null;
+}
+
+export const DEFAULT_JUMP_POLICY: JumpPolicy = {
+  remainingWeight: 'quadratic',
+  sameSectionWeight: SAME_SECTION_WEIGHT,
+  sameTypeWeight: SAME_TYPE_WEIGHT,
+  landingFatigueDecay: LANDING_FATIGUE_DECAY,
+  maxConsecutiveStretchPlays: MAX_CONSECUTIVE_STRETCH_PLAYS,
+  localExposure: null,
+};
+
+interface ScheduledBeatInterval {
+  beatIndex: number;
+  startTime: number;
+  endTime: number;
+}
 
 export interface LyricAlignment {
   lineTimes: number[];
@@ -199,8 +310,14 @@ export class AudioEngine {
   private onBeatChange: (beat: Beat) => void;
   private onJump: (jump: JumpEvent) => void;
   private onPlaybackStarted: (() => void) | null = null;
-  private jumpProbability = DEFAULT_JUMP_PROBABILITY;
-  private minJumpBeats = DEFAULT_MIN_JUMP_BEATS;
+  private playbackSettings: PlaybackSettings = clampPlaybackSettings(DEFAULT_PLAYBACK_SETTINGS);
+  private minJumpBeats = DEFAULT_PLAYBACK_SETTINGS.shortestJumpBars * BEATS_PER_BAR;
+  private jumpBackZoneBeats = DEFAULT_PLAYBACK_SETTINGS.jumpBackZoneBars * BEATS_PER_BAR;
+  private effectiveCrossfadeBeats = DEFAULT_PLAYBACK_SETTINGS.crossfadeBars * BEATS_PER_BAR;
+  private hotLoopTracker: HotLoopTracker;
+  private pendingBeatIntervals: ScheduledBeatInterval[] = [];
+  private lastTrackedClockTime: number | null = null;
+  private unrefreshedAudibleSeconds = 0;
   private nextBeatTime = 0;
   private currentBeatIndex = 0;
   private isPlaying = false;
@@ -232,6 +349,10 @@ export class AudioEngine {
   // Landing Fatigue: automatic jump landings per landing beat id in this
   // playback session; candidate weight is multiplied by 0.5^count.
   private landingFatigue = new Map<number, number>();
+  // Automatic-jump policy; default reproduces the Player's built-in policy.
+  private jumpPolicy: JumpPolicy = { ...DEFAULT_JUMP_POLICY };
+  // Local Exposure Penalty: audible plays per beat index in this session.
+  private beatPlayCounts: number[] = [];
 
   constructor(
     audioContext: AudioContext,
@@ -253,7 +374,12 @@ export class AudioEngine {
     this.mainGain.connect(this.audioContext.destination);
     this.epochGain = this.audioContext.createGain();
     this.epochGain.connect(this.mainGain);
+    this.hotLoopTracker = new HotLoopTracker(
+      this.beats.length,
+      DEFAULT_PLAYBACK_SETTINGS.escapeHotLoopAfterMinutes * 60
+    );
     this.prepareAlignment(lyrics, sections);
+    this.computeEffectiveCrossfade();
   }
 
   /**
@@ -355,12 +481,127 @@ export class AudioEngine {
     this.pendingJump = undefined;
   }
 
-  public setJumpProbability(probability: number) {
-    this.jumpProbability = probability;
+  public setPlaybackSettings(settings: PlaybackSettings): void {
+    const clamped = clampPlaybackSettings(settings);
+    this.playbackSettings = clamped;
+    this.minJumpBeats = clamped.shortestJumpBars * BEATS_PER_BAR;
+    this.jumpBackZoneBeats = clamped.jumpBackZoneBars * BEATS_PER_BAR;
+    this.hotLoopTracker.setWindowSeconds(clamped.escapeHotLoopAfterMinutes * 60);
+    this.computeEffectiveCrossfade();
   }
 
-  public setMinJumpBeats(beats: number): void {
-    this.minJumpBeats = Math.min(MAX_JUMP_BEATS, Math.max(MIN_JUMP_BEATS, Math.round(beats)));
+  /**
+   * Longest trailing suffix with no jump-capable departure beat: shortens the
+   * configured nominal crossfade to expose the latest opportunity, never
+   * below one bar (BEATS_PER_BAR beats).
+   */
+  private computeEffectiveCrossfade(): number {
+    const nominal = this.playbackSettings.crossfadeBars * BEATS_PER_BAR;
+    const beatCount = this.beats.length;
+    if (beatCount <= 0) {
+      this.effectiveCrossfadeBeats = 1;
+      return 1;
+    }
+    const maxCrossfade = Math.min(nominal, Math.max(1, beatCount - 1));
+    const minCrossfade = Math.min(BEATS_PER_BAR, maxCrossfade);
+    const zoneStart = Math.max(0, beatCount - this.jumpBackZoneBeats);
+    const scanEnd = Math.max(0, beatCount - maxCrossfade);
+    let effective = maxCrossfade;
+    for (let i = beatCount - minCrossfade - 1; i >= scanEnd; i--) {
+      if (this.hasJumpOpportunityAt(i, zoneStart)) {
+        effective = Math.max(minCrossfade, Math.min(maxCrossfade, beatCount - i - 1));
+        break;
+      }
+    }
+    this.effectiveCrossfadeBeats = effective;
+    return effective;
+  }
+
+  /**
+   * Structural jump-opportunity check for one departure beat: ignores runtime
+   * jump-spacing cooldown and Stretch Repeat Cap.
+   */
+  private hasJumpOpportunityAt(departureIndex: number, zoneStart: number): boolean {
+    const departure = this.beats[departureIndex];
+    if (!departure || !departure.jump_candidates || departure.jump_candidates.length === 0) {
+      return false;
+    }
+    const inZone = departureIndex >= zoneStart;
+    const alignment = this.lyricAlignment;
+    if (inZone) {
+      if (this.playbackSettings.jumpBackZoneLevel <= 0) return false;
+    } else {
+      if (this.playbackSettings.remixLevel <= 0) return false;
+      if (alignment !== null && !isLyricExitClean(alignment, departure.start + departure.duration)) {
+        return false;
+      }
+    }
+    for (const beatId of departure.jump_candidates) {
+      const candidateIndex = this.beats.findIndex(b => b.id === beatId);
+      if (candidateIndex === -1 || candidateIndex >= departureIndex) continue;
+      if (departureIndex - candidateIndex < this.minJumpBeats) continue;
+      if (
+        !inZone &&
+        alignment !== null &&
+        !isLyricEntryClean(alignment, this.beats[candidateIndex].start)
+      ) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Clear Hot Loop history and pending audible intervals. */
+  private resetHotLoopTracking(): void {
+    this.hotLoopTracker.reset();
+    this.pendingBeatIntervals = [];
+    this.lastTrackedClockTime = null;
+    this.unrefreshedAudibleSeconds = 0;
+  }
+
+  /**
+   * Account for audio that has actually become audible since the previous
+   * scheduler tick: intersect scheduled beat intervals with the elapsed
+   * audio-clock range. Lookahead beats are never recorded early.
+   */
+  private recordAudibleTime(): void {
+    const now = this.audioContext.currentTime;
+    if (this.lastTrackedClockTime === null) {
+      this.lastTrackedClockTime = now;
+      return;
+    }
+    const from = this.lastTrackedClockTime;
+    if (now <= from) {
+      return;
+    }
+    let recorded = 0;
+    const remaining: ScheduledBeatInterval[] = [];
+    for (const interval of this.pendingBeatIntervals) {
+      const overlap = Math.min(interval.endTime, now) - Math.max(interval.startTime, from);
+      if (overlap > 0) {
+        this.hotLoopTracker.record(interval.beatIndex, overlap);
+        recorded += overlap;
+      }
+      if (interval.endTime > now) {
+        remaining.push(interval);
+      }
+    }
+    this.pendingBeatIntervals = remaining;
+    this.lastTrackedClockTime = now;
+    this.unrefreshedAudibleSeconds += recorded;
+    if (this.unrefreshedAudibleSeconds >= 1) {
+      this.hotLoopTracker.refresh();
+      this.unrefreshedAudibleSeconds = 0;
+    }
+  }
+
+  /** Replace the automatic-jump policy; call before `play()`. */
+  public setJumpPolicy(policy: JumpPolicy): void {
+    this.jumpPolicy = policy;
+    this.beatPlayCounts = policy.localExposure
+      ? new Array(this.beats.length).fill(0)
+      : [];
   }
 
   /** Consecutive plays the stretch currently sounding would have if it ended at `endIndex`. */
@@ -394,14 +635,19 @@ export class AudioEngine {
     this.cancelTimers();
     this.newEpoch();
     this.isPlaying = true;
+    this.pendingBeatIntervals = [];
+    this.lastTrackedClockTime = null;
     this.nextBeatTime = this.audioContext.currentTime;
     this.resetStretchRepeats(this.currentBeatIndex);
     this.scheduleNextBeat();
   }
 
   public pause() {
+    this.recordAudibleTime();
     this.cancelTimers();
     this.newEpoch();
+    this.pendingBeatIntervals = [];
+    this.lastTrackedClockTime = null;
     // Rewind to the beat that was audible when the user hit pause. The
     // scheduling loop already queued beats ~lookaheadSeconds ahead, so
     // currentBeatIndex points ~2s past what was sounding; resuming from there
@@ -422,10 +668,12 @@ export class AudioEngine {
   public stop() {
     this.cancelTimers();
     this.newEpoch();
+    this.resetHotLoopTracking();
     this.isPlaying = false;
     this.currentBeatIndex = 0;
     this.resetStretchRepeats(0);
     this.landingFatigue.clear();
+    this.beatPlayCounts.fill(0);
     this.hasPlaybackStarted = false;
   }
 
@@ -441,6 +689,7 @@ export class AudioEngine {
   public seekToTime(time: number) {
     this.cancelTimers();
     this.newEpoch();
+    this.resetHotLoopTracking();
 
     // Find the beat that contains the target time
     const targetBeatIndex = this.beats.findIndex(beat => beat.start <= time && time < beat.start + beat.duration);
@@ -483,6 +732,7 @@ export class AudioEngine {
     if (targetIndex === -1 || !this.isPlaying) return;
     this.cancelTimers();
     this.newEpoch();
+    this.resetHotLoopTracking();
     const from = this.beats[this.currentBeatIndex];
     this.currentBeatIndex = targetIndex;
     this.resetStretchRepeats(targetIndex);
@@ -511,6 +761,7 @@ export class AudioEngine {
     if (!this.isPlaying) {
       return;
     }
+    this.recordAudibleTime();
 
     // After any main-thread stall longer than the lookahead: skip forward to
     // the first beat whose start time is still in the future. Skipped beats are
@@ -522,7 +773,7 @@ export class AudioEngine {
       // The walk must honor the crossfade boundary exactly like the normal
       // loop: the fade times are recomputed from the (future) nextBeatTime, so
       // the wrap stays on-grid instead of running off the array.
-      if (this.currentBeatIndex === this.beats.length - CROSSFADE_BEATS) {
+      if (this.currentBeatIndex >= this.beats.length - this.effectiveCrossfadeBeats) {
         this.scheduleCrossfade();
         return;
       }
@@ -552,7 +803,7 @@ export class AudioEngine {
       }
 
       // Check if it's time to start the crossfade
-      if (this.currentBeatIndex === this.beats.length - CROSSFADE_BEATS) {
+      if (this.currentBeatIndex >= this.beats.length - this.effectiveCrossfadeBeats) {
         this.scheduleCrossfade();
         // The crossfade scheduling will take over from here
         return;
@@ -569,6 +820,11 @@ export class AudioEngine {
       }
 
       this.playBeat(this.currentBeatIndex, this.nextBeatTime, this.epochGain);
+      this.pendingBeatIntervals.push({
+        beatIndex: this.currentBeatIndex,
+        startTime: this.nextBeatTime,
+        endTime: this.nextBeatTime + currentBeat.duration,
+      });
       this.beatsSinceLastJump++;
       scheduled++;
 
@@ -581,16 +837,20 @@ export class AudioEngine {
       }
 
       const hasJumpCandidates = currentBeat.jump_candidates && currentBeat.jump_candidates.length > 0;
-      const inEndWindow = this.isEndWindow(this.currentBeatIndex);
-      const effectiveJumpProbability = inEndWindow ? 1 : this.jumpProbability;
+      const inJumpBackZone = this.isJumpBackZone(this.currentBeatIndex);
+      const baseJumpProbability = inJumpBackZone
+        ? this.playbackSettings.jumpBackZoneLevel
+        : this.playbackSettings.remixLevel;
+      const effectiveJumpProbability = this.hotLoopTracker.isHot ? 0 : baseJumpProbability;
       const shouldJump =
         hasJumpCandidates &&
+        effectiveJumpProbability > 0 &&
         Math.random() < effectiveJumpProbability &&
-        (inEndWindow || this.beatsSinceLastJump >= 8);
+        (inJumpBackZone || this.beatsSinceLastJump >= 8);
       let nextBeat;
 
       if (shouldJump) {
-        const jumpCandidate = this.getJumpCandidate(currentBeat, inEndWindow);
+        const jumpCandidate = this.getJumpCandidate(currentBeat, inJumpBackZone);
         if (jumpCandidate) {
           const jumpCandidateIndex = this.beats.indexOf(jumpCandidate);
           this.recordStretchCompletion(this.currentBeatIndex, jumpCandidateIndex);
@@ -633,10 +893,14 @@ export class AudioEngine {
     if (process.env.NODE_ENV !== 'production') {
       console.log("Starting crossfade...");
     }
+    // Crossfade beats are not tracked; tracking restarts at the first
+    // post-crossfade normal beat.
+    this.resetHotLoopTracking();
     // Never schedule the fade into the past: the skip-forward walk (Part 1b)
     // can hand off while nextBeatTime is still behind the audio clock; the
     // fade times recompute from here, so clamp to the audible present.
     const fadeStartTime = Math.max(this.nextBeatTime, this.audioContext.currentTime);
+    const crossfadeBeats = this.effectiveCrossfadeBeats;
     let fadeTime = fadeStartTime;
 
     // 1. Create GainNodes for fade-out and fade-in
@@ -645,9 +909,9 @@ export class AudioEngine {
     const fadeInGain = this.audioContext.createGain();
     fadeInGain.connect(this.epochGain);
 
-    // 2. Schedule the final 16 beats to fade out
-    for (let i = 0; i < CROSSFADE_BEATS; i++) {
-      const beatIndex = this.beats.length - CROSSFADE_BEATS + i;
+    // 2. Schedule the final crossfadeBeats beats to fade out
+    for (let i = 0; i < crossfadeBeats; i++) {
+      const beatIndex = this.beats.length - crossfadeBeats + i;
       const beat = this.beats[beatIndex];
       this.playBeat(beatIndex, fadeTime, fadeOutGain);
       fadeTime += beat.duration;
@@ -658,25 +922,29 @@ export class AudioEngine {
     fadeOutGain.gain.setValueAtTime(1.0, fadeStartTime);
     fadeOutGain.gain.exponentialRampToValueAtTime(0.0001, fadeEndTime);
 
-    // 4. Schedule the first 16 beats to fade in simultaneously
+    // 4. Schedule the first crossfadeBeats beats to fade in simultaneously
     let fadeInPlayTime = fadeStartTime;
-    for (let i = 0; i < CROSSFADE_BEATS; i++) {
+    for (let i = 0; i < crossfadeBeats; i++) {
       const beat = this.beats[i];
       this.scheduleUiDispatch(fadeInPlayTime, () => this.onBeatChange(beat));
       this.playBeat(i, fadeInPlayTime, fadeInGain);
       fadeInPlayTime += beat.duration;
     }
 
-    // 5. Schedule a faster exponential fade-in over the first 8 beats
-    const fadeInDuration = this.beats.slice(0, 8).reduce((acc, beat) => acc + beat.duration, 0);
+    // 5. Schedule a faster exponential fade-in over half the effective
+    // crossfade window.
+    const fadeInRampBeats = Math.max(1, Math.floor(crossfadeBeats / 2));
+    const fadeInDuration = this.beats
+      .slice(0, fadeInRampBeats)
+      .reduce((acc, beat) => acc + beat.duration, 0);
     const fadeInEndTime = fadeStartTime + fadeInDuration;
     fadeInGain.gain.setValueAtTime(0.0001, fadeStartTime);
     fadeInGain.gain.exponentialRampToValueAtTime(1.0, fadeInEndTime);
 
-    // 6. Continue playback from the 17th beat after the fade completes
-    this.currentBeatIndex = CROSSFADE_BEATS;
-    this.resetStretchRepeats(CROSSFADE_BEATS);
-    this.nextBeatTime = fadeInPlayTime; // Use the end time of the 16-beat fade-in
+    // 6. Continue playback from the first beat after the fade-in completes
+    this.currentBeatIndex = crossfadeBeats;
+    this.resetStretchRepeats(crossfadeBeats);
+    this.nextBeatTime = fadeInPlayTime; // Use the end time of the crossfade fade-in
 
     // A jump that lands at the crossfade boundary: its landing beat is a
     // fade-in beat, so deliver the carried event on that beat's sound time.
@@ -687,12 +955,13 @@ export class AudioEngine {
     }
 
     // 7. Resume normal scheduling a full lookahead before the fade-in's final
-    // beat so the resumed loop re-enters while beats 16+ are still schedulable.
-    // Beats 0-15 of the fade-in were already scheduled here (currentBeatIndex
-    // is left at 16), so the resumed loop starts at beat 16 and never
-    // double-schedules. If less than 25ms remains before that deadline, a 25ms
-    // floor would fire late (past the deadline) and punch a silent hole in the
-    // fade-in region — re-enter immediately instead.
+    // beat so the resumed loop re-enters while the post-fade beats are still
+    // schedulable. The fade-in beats were already scheduled here
+    // (currentBeatIndex is left at crossfadeBeats), so the resumed loop starts
+    // at the first post-fade beat and never double-schedules. If less than 25ms
+    // remains before that deadline, a 25ms floor would fire late (past the
+    // deadline) and punch a silent hole in the fade-in region — re-enter
+    // immediately instead.
     const resumeDelayMs = (fadeInPlayTime - this.lookaheadSeconds - this.audioContext.currentTime) * 1000;
     this.scheduleTimer = window.setTimeout(() => {
       this.scheduleNextBeat();
@@ -705,6 +974,10 @@ export class AudioEngine {
     source.buffer = this.audioBuffer;
     source.connect(destination);
     source.start(time, beat.start, beat.duration);
+
+    if (this.jumpPolicy.localExposure !== null) {
+      this.beatPlayCounts[beatIndex] = (this.beatPlayCounts[beatIndex] ?? 0) + 1;
+    }
 
     // Dev-only instrumentation: lead time (audio-clock seconds) of every
     // scheduled beat, in a 512-entry ring on window.__iwSchedLog. Same data
@@ -722,14 +995,13 @@ export class AudioEngine {
     }
   }
 
-  private isEndWindow(beatIndex: number): boolean {
-    return (
-      beatIndex >= Math.max(0, this.beats.length - END_WINDOW_BEATS) &&
-      beatIndex < this.beats.length - CROSSFADE_BEATS
-    );
+  private isJumpBackZone(beatIndex: number): boolean {
+    const zoneStart = Math.max(0, this.beats.length - this.jumpBackZoneBeats);
+    const zoneEnd = this.beats.length - this.effectiveCrossfadeBeats;
+    return beatIndex >= zoneStart && beatIndex < zoneEnd;
   }
 
-  private getJumpCandidate(beat: Beat, bypassLyricAlignment: boolean): Beat | null {
+  private getJumpCandidate(beat: Beat, inJumpBackZone: boolean): Beat | null {
     if (!beat.jump_candidates || beat.jump_candidates.length === 0) {
       console.log(`No jump candidates available for beat ${beat.id}.`);
       return null;
@@ -737,13 +1009,13 @@ export class AudioEngine {
 
     const currentIndex = this.beats.indexOf(beat);
     const stretchPlays = this.completedStretchPlaysAt(currentIndex);
-    const atStretchCap = stretchPlays >= MAX_CONSECUTIVE_STRETCH_PLAYS;
+    const atStretchCap = stretchPlays >= this.jumpPolicy.maxConsecutiveStretchPlays;
 
     // Exit gate (issue #69 Part 3): if this attempt's own exit cuts mid-line,
     // suppress before the roulette — no random draw is consumed and the
     // caller's fall-through keeps beatsSinceLastJump counting. Bypassed
-    // inside the Song-End Window.
-    if (!bypassLyricAlignment && this.lyricAlignment !== null) {
+    // inside the Jump-Back Zone.
+    if (!inJumpBackZone && this.lyricAlignment !== null) {
       const exitMoment = beat.start + beat.duration;
       if (!isLyricExitClean(this.lyricAlignment, exitMoment)) {
         return null;
@@ -755,12 +1027,14 @@ export class AudioEngine {
       if (!candidateBeat) return false;
       const candidateIndex = this.beats.indexOf(candidateBeat);
       if (Math.abs(candidateIndex - currentIndex) < this.minJumpBeats) return false;
-      // The final CROSSFADE_BEATS beats are never automatic landing targets.
-      if (candidateIndex >= this.beats.length - CROSSFADE_BEATS) return false;
+      // Inside the Jump-Back Zone automatic attempts target earlier beats only.
+      if (inJumpBackZone && candidateIndex >= currentIndex) return false;
+      // The final effective-crossfade beats are never automatic landing targets.
+      if (candidateIndex >= this.beats.length - this.effectiveCrossfadeBeats) return false;
       // Lyric alignment: the landing must start at/just-before a Line
       // Boundary (or be instrumental). Unfiltered when lyrics are null.
       const lyricClean =
-        bypassLyricAlignment ||
+        inJumpBackZone ||
         this.lyricAlignment === null ||
         isLyricEntryClean(this.lyricAlignment, candidateBeat.start);
       if (!lyricClean) return false;
@@ -786,23 +1060,40 @@ export class AudioEngine {
       const candidateBeat = this.beats.find(b => b.id === beatId)!;
       const candidateIndex = this.beats.indexOf(candidateBeat);
       const remaining = this.beats.length - candidateIndex;
+      const remainingFactor =
+        this.jumpPolicy.remainingWeight === 'quadratic' ? remaining * remaining : 1;
       let sectionFactor = 1;
       if (fromSection !== -1) {
         const toSection = this.beatSectionIndex[candidateIndex] ?? -1;
         if (toSection === fromSection) {
-          sectionFactor = SAME_SECTION_WEIGHT;
+          sectionFactor = this.jumpPolicy.sameSectionWeight;
         } else if (
           toSection !== -1 &&
           fromTypeKey !== '' &&
           this.sectionTypeKeys[toSection] === fromTypeKey
         ) {
-          sectionFactor = SAME_TYPE_WEIGHT;
+          sectionFactor = this.jumpPolicy.sameTypeWeight;
         }
       }
       const fatigue = this.landingFatigue.get(beatId) ?? 0;
-      const fatigueFactor = Math.pow(LANDING_FATIGUE_DECAY, fatigue);
-      const weight = remaining * remaining * sectionFactor * fatigueFactor;
-      return { beatId, weight, adjFactor: sectionFactor * fatigueFactor };
+      const fatigueFactor = Math.pow(this.jumpPolicy.landingFatigueDecay, fatigue);
+      let localFactor = 1;
+      const localExposure = this.jumpPolicy.localExposure;
+      if (localExposure !== null) {
+        const lo = Math.max(0, candidateIndex - localExposure.radiusBeats);
+        const hi = Math.min(this.beats.length - 1, candidateIndex + localExposure.radiusBeats);
+        let localPlays = 0;
+        for (let i = lo; i <= hi; i++) {
+          localPlays += this.beatPlayCounts[i] ?? 0;
+        }
+        localFactor = Math.pow(localExposure.decay, localPlays / (hi - lo + 1));
+      }
+      const weight = remainingFactor * sectionFactor * fatigueFactor * localFactor;
+      return {
+        beatId,
+        weight,
+        adjFactor: sectionFactor * fatigueFactor * localFactor,
+      };
     });
 
     // Weighted random selection
