@@ -32,8 +32,8 @@ import {
   HALO_RADIUS_FACTOR,
   JEWEL_COLOR_FOR_CLUSTER,
   PLAY_MAX_REPS,
-  START_ANGLE,
   TILE_DIAMETER_FOR,
+  TILE_INDEX_AT,
   type RingLayout,
   type ZenJump,
   type ZenPalette,
@@ -67,7 +67,7 @@ interface ZenModeProps {
   isPlaying: boolean;
   /** Toggle play/pause (gate resume, paused-overlay tap, corner ⏸/▶). */
   onTogglePlayback: () => void;
-  /** Jump playback to the beat the user double-tapped on the ring. */
+  /** Jump playback to the beat the user clicked/tapped on the ring. */
   onJumpToBeat: (beat: Beat) => void;
   /** Exit back to the normal player (audio keeps playing). */
   onExit: () => void;
@@ -76,21 +76,8 @@ interface ZenModeProps {
 /** ✕ auto-hide delay (spec: 3s idle). */
 const EXIT_IDLE_MS = 3000;
 
-/** Conventional double-tap window (ms) for jump-on-tile. */
+/** Duplicate-suppression window (ms): a repeat click on the same beat within this is ignored. */
 const DOUBLE_TAP_MS = 300;
-
-/** Forgiving edge margin (px) for the ring band hit area (finger-scale accuracy). */
-const BAND_FUDGE_PX = 4;
-
-/**
- * Double-tap proximity slop (px). Real finger taps at the same spot jitter far
- * more than the 4px band fudge — native double-tap detectors use ~30px touch
- * slop — so the two taps of a pair may land this far apart and still count.
- */
-const DOUBLE_TAP_SLOP_PX = 32;
-
-/** Full turn, for angle normalization. */
-const TAU = Math.PI * 2;
 
 /**
  * Ring center height fraction while the lyric line is shown (issue #60): the
@@ -548,9 +535,13 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
   // the way back to the player; the page's global spacebar still toggles
   // play/pause underneath (review note).
   useEffect(() => {
-    if (gateSeenRef.current) return;
-    gateSeenRef.current = true;
-    if (!isPlaying) setNeedsTap(true);
+    if (!gateSeenRef.current) {
+      gateSeenRef.current = true;
+      if (!isPlaying) setNeedsTap(true);
+    }
+    // Any external resume (e.g. the page's global spacebar play/pause) must
+    // dismiss the gate too, not just a tap on the gate itself.
+    if (isPlaying) setNeedsTap(false);
   }, [isPlaying]);
 
   const armExitTimer = useCallback(() => {
@@ -574,61 +565,50 @@ const ZenMode: React.FC<ZenModeProps> = ({ beats, currentBeat, jumps, jumpEpoch,
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
 
-  // Double-tap detection state: the window + finger-scale distance the second
-  // tap must land within to count as a double-tap.
-  const lastTapAtRef = useRef(0);
-  const lastTapXYRef = useRef<{ x: number; y: number } | null>(null);
+  // Last accepted jump: a repeat click on the same beat inside the window is
+  // suppressed (double-tap = one jump event, not two).
+  const lastJumpRef = useRef<{ beatId: number; atMs: number } | null>(null);
 
-  // Jump to the angular tile the tap landed on — user intent wins, no
-  // cluster snapping. Screen coords (y grows downward) → the 12-o'clock-
-  // clockwise angle form LAYOUT_RING's TilePosition.angle uses
-  // (START_ANGLE = -π/2); verified round-trip by pause-jump.test.mjs.
-  const handleJumpAtClientPoint = useCallback((clientX: number, clientY: number) => {
+  // Jump to the ring tile the click/tap landed on — user intent wins, no
+  // cluster snapping. Returns true for any hit on the ring band (including a
+  // suppressed duplicate) so the overlay does not fall through to resume-only.
+  const jumpAtClientPoint = useCallback((clientX: number, clientY: number, nowMs: number): boolean => {
     const layout = layoutRef.current;
-    if (!layout || !isPlayingRef.current) return; // no engine call while paused
-    const dx = clientX - layout.center.x;
-    const dy = clientY - layout.center.y;
-    const dist = Math.hypot(dx, dy);
-    const band = TILE_DIAMETER_FOR(beats.length, layout.radius);
-    const bandHalf = band / 2 + BAND_FUDGE_PX;
-    const inner = Math.max(0, layout.radius - bandHalf);
-    const outer = layout.radius + bandHalf;
-    if (dist < inner || dist > outer) return; // outside the ring band → no jump
-    const angle = Math.atan2(dy, dx) - START_ANGLE; // normalize below
-    const norm = ((angle % TAU) + TAU) % TAU;
-    const slot = TAU / layout.tiles.length;
-    const index = Math.round(norm / slot) % layout.tiles.length;
+    if (!layout) return false;
+    const index = TILE_INDEX_AT(layout, clientX, clientY);
+    if (index === null) return false;
     const beat = beats[index];
-    if (beat) onJumpToBeat(beat);
-  }, [beats, onJumpToBeat]);
+    if (!beat) return false;
+    // Resume first: AudioEngine.play() sets isPlaying synchronously, so the
+    // engine's jumpToBeat guard sees a running engine.
+    if (!isPlayingRef.current) onTogglePlayback();
+    const last = lastJumpRef.current;
+    if (last !== null && last.beatId === beat.id && nowMs - last.atMs < DOUBLE_TAP_MS) {
+      return true; // duplicate click/tap on the same beat: suppress second jump
+    }
+    lastJumpRef.current = { beatId: beat.id, atMs: nowMs };
+    onJumpToBeat(beat);
+    return true;
+  }, [beats, onJumpToBeat, onTogglePlayback]);
 
   // Click (synthesized after pointerup for touch and mouse alike) is the one
-  // tap path: re-arms the ✕ timer, detects double-tap jumps, resumes when
-  // paused. touchAction: 'none' on the overlay suppresses the browser's
-  // double-tap zoom so this window is the only interpretation of the second tap.
+  // tap path: re-arms the ✕ timer, jumps when the click hits the ring band,
+  // otherwise resumes when paused. touchAction: 'none' on the overlay
+  // suppresses the browser's double-tap zoom.
   const handleOverlayClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     armExitTimer();
-    const now = Date.now();
-    const last = lastTapAtRef.current;
-    const lastXY = lastTapXYRef.current;
-    lastTapAtRef.current = now;
-    lastTapXYRef.current = { x: e.clientX, y: e.clientY };
-    const isDoubleTap =
-      lastXY !== null && now - last < DOUBLE_TAP_MS &&
-      Math.hypot(e.clientX - lastXY.x, e.clientY - lastXY.y) <= DOUBLE_TAP_SLOP_PX;
-    if (isDoubleTap) {
-      // Reset so a triple-tap doesn't fire two jumps.
-      lastTapAtRef.current = 0;
-      lastTapXYRef.current = null;
-      handleJumpAtClientPoint(e.clientX, e.clientY);
-      return;
-    }
-    // Single tap: outside the entry gate, tap anywhere resumes when paused.
-    if (!needsTap && !isPlaying) onTogglePlayback();
-  }, [armExitTimer, handleJumpAtClientPoint, isPlaying, needsTap, onTogglePlayback]);
+    if (needsTap) return; // entry "Tap to begin" gate: first tap only resumes
+    if (jumpAtClientPoint(e.clientX, e.clientY, Date.now())) return;
+    // Outside the ring band: tap anywhere resumes when paused.
+    if (!isPlaying) onTogglePlayback();
+  }, [armExitTimer, isPlaying, jumpAtClientPoint, needsTap, onTogglePlayback]);
 
+  // Entry gate: dismiss immediately (the first tap only resumes, never jumps).
+  // Resume via the live ref so a spacebar resume while the gate is up isn't
+  // toggled back to paused by the tap.
   const handleGateTap = useCallback(() => {
-    onTogglePlayback();
+    setNeedsTap(false);
+    if (!isPlayingRef.current) onTogglePlayback();
   }, [onTogglePlayback]);
 
   // Live onExit without re-subscribing: page.tsx passes a new inline callback
