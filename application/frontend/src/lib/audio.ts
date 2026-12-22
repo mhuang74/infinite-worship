@@ -58,6 +58,7 @@ export const DEFAULT_MIN_JUMP_BEATS = 8;
 export const DEFAULT_JUMP_PROBABILITY = 0.45;
 const CROSSFADE_BEATS = 16;
 const END_WINDOW_BEATS = 32;
+const MAX_CONSECUTIVE_STRETCH_PLAYS = 7;
 
 export interface LyricAlignment {
   lineTimes: number[];
@@ -220,6 +221,12 @@ export class AudioEngine {
   private sections: SongSection[] = [];
   private sectionTypeKeys: string[] = [];
   private beatSectionIndex: number[] = [];
+  // Stretch Repeat Cap: track the last completed Played Stretch (by first and
+  // last beat index — a Played Stretch contains no jumps, so equal endpoints
+  // mean the identical ordered run) and how many consecutive times it played.
+  private completedStretch: { startIndex: number; endIndex: number } | null = null;
+  private completedStretchPlays = 0;
+  private currentStretchStartIndex = 0;
 
   constructor(
     audioContext: AudioContext,
@@ -351,6 +358,30 @@ export class AudioEngine {
     this.minJumpBeats = Math.min(MAX_JUMP_BEATS, Math.max(MIN_JUMP_BEATS, Math.round(beats)));
   }
 
+  /** Consecutive plays the stretch currently sounding would have if it ended at `endIndex`. */
+  private completedStretchPlaysAt(endIndex: number): number {
+    return this.completedStretch !== null &&
+      this.completedStretch.startIndex === this.currentStretchStartIndex &&
+      this.completedStretch.endIndex === endIndex
+      ? this.completedStretchPlays + 1
+      : 1;
+  }
+
+  /** Close the currently sounding Played Stretch ending at `endIndex`; next play starts at `nextStartIndex`. */
+  private recordStretchCompletion(endIndex: number, nextStartIndex: number): void {
+    const plays = this.completedStretchPlaysAt(endIndex);
+    this.completedStretch = { startIndex: this.currentStretchStartIndex, endIndex };
+    this.completedStretchPlays = plays;
+    this.currentStretchStartIndex = nextStartIndex;
+  }
+
+  /** Start a fresh repeat count at a discontinuity or control action. */
+  private resetStretchRepeats(startIndex: number): void {
+    this.completedStretch = null;
+    this.completedStretchPlays = 0;
+    this.currentStretchStartIndex = startIndex;
+  }
+
   public play() {
     if (this.isPlaying) {
       return;
@@ -359,6 +390,7 @@ export class AudioEngine {
     this.newEpoch();
     this.isPlaying = true;
     this.nextBeatTime = this.audioContext.currentTime;
+    this.resetStretchRepeats(this.currentBeatIndex);
     this.scheduleNextBeat();
   }
 
@@ -376,6 +408,7 @@ export class AudioEngine {
       this.nextBeatTime -= this.beats[this.currentBeatIndex].duration;
       this.currentBeatIndex--;
     }
+    this.resetStretchRepeats(this.currentBeatIndex);
     this.nextBeatTime = Math.max(this.nextBeatTime, this.audioContext.currentTime);
     this.isPlaying = false;
     this.hasPlaybackStarted = false;
@@ -386,6 +419,7 @@ export class AudioEngine {
     this.newEpoch();
     this.isPlaying = false;
     this.currentBeatIndex = 0;
+    this.resetStretchRepeats(0);
     this.hasPlaybackStarted = false;
   }
 
@@ -411,6 +445,7 @@ export class AudioEngine {
       // must not strand a playing engine in silence — resume scheduling from
       // where playback was.
       if (this.isPlaying) {
+        this.resetStretchRepeats(this.currentBeatIndex);
         this.scheduleNextBeat();
       }
       return;
@@ -418,6 +453,7 @@ export class AudioEngine {
 
     // Update the current beat index
     this.currentBeatIndex = targetBeatIndex;
+    this.resetStretchRepeats(targetBeatIndex);
 
     // Set next beat time to current audio context time (immediate scheduling)
     this.nextBeatTime = this.audioContext.currentTime;
@@ -443,6 +479,7 @@ export class AudioEngine {
     this.newEpoch();
     const from = this.beats[this.currentBeatIndex];
     this.currentBeatIndex = targetIndex;
+    this.resetStretchRepeats(targetIndex);
     this.nextBeatTime = this.audioContext.currentTime;
     this.totalJumps++;
     this.onJump({ count: this.totalJumps, from, to: beat });
@@ -474,6 +511,7 @@ export class AudioEngine {
     // silent (they were "played" during the stall in wall-clock terms) — do NOT
     // backfill them: backfilling means source.start(pastTime), the exact glitch
     // this redesign eliminates.
+    let skippedBeats = false;
     while (this.nextBeatTime < this.audioContext.currentTime) {
       // The walk must honor the crossfade boundary exactly like the normal
       // loop: the fade times are recomputed from the (future) nextBeatTime, so
@@ -486,6 +524,7 @@ export class AudioEngine {
       const skipped = this.beats[this.currentBeatIndex];
       this.nextBeatTime += skipped.duration;
       this.currentBeatIndex++;
+      skippedBeats = true;
       // no playBeat, no onBeatChange: not audible, not visible
       if (this.currentBeatIndex >= this.beats.length) {
         // Ran off the array end during the skip walk (only reachable if the
@@ -493,6 +532,10 @@ export class AudioEngine {
         this.armEndOfArrayWatchdog();
         return;
       }
+    }
+    if (skippedBeats) {
+      // Skipped beats were not heard; the audible run starts at the next beat.
+      this.resetStretchRepeats(this.currentBeatIndex);
     }
 
     let scheduled = 0;
@@ -543,6 +586,8 @@ export class AudioEngine {
       if (shouldJump) {
         const jumpCandidate = this.getJumpCandidate(currentBeat, inEndWindow);
         if (jumpCandidate) {
+          const jumpCandidateIndex = this.beats.indexOf(jumpCandidate);
+          this.recordStretchCompletion(this.currentBeatIndex, jumpCandidateIndex);
           nextBeat = jumpCandidate;
           this.beatsSinceLastJump = 0;
           this.totalJumps++;
@@ -620,6 +665,7 @@ export class AudioEngine {
 
     // 6. Continue playback from the 17th beat after the fade completes
     this.currentBeatIndex = CROSSFADE_BEATS;
+    this.resetStretchRepeats(CROSSFADE_BEATS);
     this.nextBeatTime = fadeInPlayTime; // Use the end time of the 16-beat fade-in
 
     // A jump that lands at the crossfade boundary: its landing beat is a
@@ -680,6 +726,8 @@ export class AudioEngine {
     }
 
     const currentIndex = this.beats.indexOf(beat);
+    const stretchPlays = this.completedStretchPlaysAt(currentIndex);
+    const atStretchCap = stretchPlays >= MAX_CONSECUTIVE_STRETCH_PLAYS;
 
     // Exit gate (issue #69 Part 3): if this attempt's own exit cuts mid-line,
     // suppress before the roulette — no random draw is consumed and the
@@ -701,11 +749,14 @@ export class AudioEngine {
       if (candidateIndex >= this.beats.length - CROSSFADE_BEATS) return false;
       // Lyric alignment: the landing must start at/just-before a Line
       // Boundary (or be instrumental). Unfiltered when lyrics are null.
-      return (
+      const lyricClean =
         bypassLyricAlignment ||
         this.lyricAlignment === null ||
-        isLyricEntryClean(this.lyricAlignment, candidateBeat.start)
-      );
+        isLyricEntryClean(this.lyricAlignment, candidateBeat.start);
+      if (!lyricClean) return false;
+      // Stretch Repeat Cap: after the seventh consecutive play of the current
+      // Played Stretch, an automatic jump may not land on its first beat.
+      return !(atStretchCap && candidateIndex === this.currentStretchStartIndex);
     });
 
     if (validCandidates.length === 0) {
