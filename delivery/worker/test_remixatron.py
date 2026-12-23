@@ -1,9 +1,11 @@
+import json
 import os
 import tempfile
 import unittest
 import wave
 
 import numpy as np
+import soundfile as sf
 import unittest.mock as mock
 
 from jukebox import AnalysisInputError, InfiniteJukebox
@@ -357,6 +359,89 @@ class TestAlignBeatCache(unittest.TestCase):
             _align_beat_cache(np.array([]), np.array([0, 10]), 10)
         with self.assertRaises(ValueError):
             _align_beat_cache(np.array([1.0, 2.0]), np.array([0, 10]), 10)
+
+
+class TestAudioDecoder(unittest.TestCase):
+    def _write_soundfile(self, path, frames, channels, sample_rate):
+        rng = np.random.default_rng(7)
+        shape = (frames,) if channels == 1 else (frames, channels)
+        sf.write(path, rng.uniform(-0.1, 0.1, size=shape).astype(np.float32), sample_rate)
+
+    def test_load_audio_decodes_stereo_wav_preserving_shape(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "stereo.wav")
+            self._write_soundfile(path, 1000, 2, 44100)
+            y, sr = remixatron._load_audio(path)
+            self.assertEqual(sr, 44100)
+            self.assertEqual(y.shape, (2, 1000))
+
+    def test_load_audio_keeps_mono_wav_one_dimensional(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "mono.wav")
+            self._write_soundfile(path, 1000, 1, 44100)
+            y, sr = remixatron._load_audio(path)
+            self.assertEqual(sr, 44100)
+            self.assertEqual(y.shape, (1000,))
+
+    def test_load_audio_resamples_48k_to_44100_preserving_channels(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "stereo48.wav")
+            self._write_soundfile(path, 4800, 2, 48000)
+            y, sr = remixatron._load_audio(path)
+            self.assertEqual(sr, 44100)
+            self.assertEqual(y.shape, (2, 4410))
+
+    def test_load_audio_corrupt_file_raises_analysis_input_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "corrupt.mp3")
+            with open(path, "wb") as f:
+                f.write(b"not audio")
+            with self.assertRaises(AnalysisInputError) as ctx:
+                remixatron._load_audio(path)
+            self.assertIn("could not decode audio", str(ctx.exception))
+
+    def test_preflight_rejects_libsndfile_without_mp3_support(self):
+        original = remixatron._DECODER_PREFLIGHT_DONE
+        try:
+            remixatron._DECODER_PREFLIGHT_DONE = False
+            with mock.patch.object(
+                remixatron.soundfile, "__libsndfile_version__", "1.0.25"
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    remixatron._ensure_decoder_available()
+            self.assertIn("lacks MP3 support", str(ctx.exception))
+        finally:
+            remixatron._DECODER_PREFLIGHT_DONE = original
+
+    def test_load_audio_logs_audio_loaded_event(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "logged.wav")
+            self._write_soundfile(path, 1000, 2, 44100)
+            with self.assertLogs("jukebox.remixatron", level="INFO") as captured:
+                y, _ = remixatron._load_audio(path)
+            payload = None
+            for record in reversed(captured.records):
+                try:
+                    candidate = json.loads(record.getMessage())
+                except ValueError:
+                    continue
+                if candidate.get("event") == "audio_loaded":
+                    payload = candidate
+                    break
+            self.assertIsNotNone(payload)
+            self.assertEqual(payload["event"], "audio_loaded")
+            self.assertEqual(payload["decoder"], "soundfile")
+            self.assertEqual(payload["target_sample_rate"], 44100)
+            self.assertEqual(payload["channels"], 2)
+            self.assertEqual(payload["frames"], 1000)
+            for key in (
+                "preflight_ms",
+                "decode_ms",
+                "resample_ms",
+                "elapsed_ms",
+                "libsndfile_version",
+            ):
+                self.assertIn(key, payload)
 
 
 if __name__ == '__main__':

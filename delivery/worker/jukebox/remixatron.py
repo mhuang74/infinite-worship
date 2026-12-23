@@ -32,7 +32,10 @@ be signaled when the processing is complete. The default mode is to run synchron
 """
 
 import io
+import json
+import logging
 import threading
+import time
 import wave
 
 import librosa
@@ -42,22 +45,14 @@ import scipy.linalg
 import scipy.ndimage
 import sklearn.cluster
 import sklearn.metrics
+import soundfile
 from librosa.util.exceptions import ParameterError
-
-try:
-    import soundfile
-except ImportError:  # pragma: no cover - backend availability is checked by preflight
-    soundfile = None
-
-try:
-    import audioread
-except ImportError:  # pragma: no cover - backend availability is checked by preflight
-    audioread = None
 
 
 MIN_ANALYSIS_SAMPLES = 2048
 _SILENCE_PEAK = 1e-6
 _DECODER_PREFLIGHT_DONE = False
+LOGGER = logging.getLogger(__name__)
 
 
 class AnalysisInputError(Exception):
@@ -67,12 +62,7 @@ class AnalysisInputError(Exception):
 
 
 def _decoder_error_classes():
-    errors = [EOFError]
-    if soundfile is not None:
-        errors.append(getattr(soundfile, "LibsndfileError", soundfile.SoundFileError))
-    if audioread is not None:
-        errors.append(audioread.DecodeError)
-    return tuple(errors)
+    return (EOFError, soundfile.SoundFileError)
 
 
 def _tiny_wav_bytes():
@@ -101,25 +91,73 @@ def _ensure_decoder_available():
     if _DECODER_PREFLIGHT_DONE:
         return
     try:
-        y, _ = librosa.load(io.BytesIO(_tiny_wav_bytes()), sr=None, mono=False)
+        version = tuple(
+            int(part) for part in soundfile.__libsndfile_version__.split(".")[:2]
+        )
+    except Exception:
+        version = (0, 0)
+    if version < (1, 1):
+        raise RuntimeError(
+            "audio decoder preflight failed: libsndfile "
+            f"{soundfile.__libsndfile_version__} lacks MP3 support"
+        )
+    try:
+        y, sample_rate = soundfile.read(
+            io.BytesIO(_tiny_wav_bytes()), dtype="float32", always_2d=False
+        )
     except Exception as exc:
         raise RuntimeError(f"audio decoder preflight failed: {exc}") from exc
-    if np.asarray(y).size == 0:
+    y = np.asarray(y)
+    if y.size == 0 or sample_rate <= 0:
         raise RuntimeError("audio decoder preflight produced no samples")
     _DECODER_PREFLIGHT_DONE = True
 
 
 def _load_audio(filename):
-    """Decode `filename`, translating decoder input failures into
-    AnalysisInputError while letting infrastructure failures propagate."""
+    started = time.perf_counter()
     _ensure_decoder_available()
+    preflight_ms = (time.perf_counter() - started) * 1000.0
+
+    decode_started = time.perf_counter()
     try:
-        y, sr = librosa.load(filename, mono=False, sr=44100)
+        data, source_sr = soundfile.read(
+            filename, dtype="float32", always_2d=False
+        )
     except _decoder_error_classes() as exc:
-        if audioread is not None and isinstance(exc, audioread.NoBackendError):
-            raise
         raise AnalysisInputError(f"could not decode audio: {exc}") from exc
-    return y, sr
+    decode_ms = (time.perf_counter() - decode_started) * 1000.0
+
+    y = np.asarray(data)
+    if y.ndim == 2:
+        y = y.T  # soundfile (frames, channels) -> librosa convention (channels, frames)
+
+    resample_started = time.perf_counter()
+    target_sr = 44100
+    if source_sr != target_sr:
+        y = librosa.resample(
+            y, orig_sr=source_sr, target_sr=target_sr, res_type="soxr_hq"
+        )
+    resample_ms = (time.perf_counter() - resample_started) * 1000.0
+
+    channels = 1 if y.ndim == 1 else int(y.shape[0])
+    LOGGER.info(
+        json.dumps(
+            {
+                "event": "audio_loaded",
+                "decoder": "soundfile",
+                "libsndfile_version": soundfile.__libsndfile_version__,
+                "source_sample_rate": int(source_sr),
+                "target_sample_rate": target_sr,
+                "channels": channels,
+                "frames": int(y.shape[-1]),
+                "preflight_ms": round(preflight_ms, 1),
+                "decode_ms": round(decode_ms, 1),
+                "resample_ms": round(resample_ms, 1),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 1),
+            }
+        )
+    )
+    return y, target_sr
 
 
 def _smooth_affinity(R, size=7):

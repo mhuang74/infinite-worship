@@ -7,22 +7,13 @@
 # stack librosa 0.10.1 needs. Install madmom with --no-deps and keep the pins.
 FROM public.ecr.aws/lambda/python:3.11
 
-# ffmpeg (static build, no distro bloat) for librosa/madmom audio decoding.
-# libsndfile: librosa.load goes through soundfile, which ctypes-dlopens
-# libsndfile.so — without it every analysis dies at import time with
-# "cannot load library 'libsndfile.so'" (ffmpeg does NOT cover this).
+# The audio decoder is the libsndfile vendored inside the `soundfile` wheel
+# (1.2.0, MP3-capable); no ffmpeg/ffprobe or system libsndfile is needed.
 # The Lambda base image is Amazon Linux 2 — yum, not dnf (dnf: command not found).
-# Tarball layout: ffmpeg-<ver>-amd64-static/{ffmpeg,ffprobe} — both globs
-# must match `ffmpeg-*-static` (the old `ffmpeg-*--static` never matched ffprobe).
 # git: pip needs it to clone madmom from GitHub (requirements.txt + Dockerfile
 # both install madmom @ git+...). gcc: madmom's Cython extensions compile at
 # install time.
-RUN yum install -y tar xz git gcc libsndfile && \
-    curl -fsSL https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
-    | tar -xJ -C /tmp && \
-    mv /tmp/ffmpeg-*-static/ffmpeg /usr/local/bin/ffmpeg && \
-    mv /tmp/ffmpeg-*-static/ffprobe /usr/local/bin/ffprobe && \
-    rm -rf /tmp/ffmpeg-*-static && \
+RUN yum install -y git gcc && \
     yum clean all
 
 COPY requirements.txt ${LAMBDA_TASK_ROOT}/
@@ -47,7 +38,8 @@ RUN pip install --no-cache-dir \
     pip install --no-cache-dir "cython<3" && \
     pip install --no-cache-dir --no-deps --no-build-isolation \
       madmom@git+https://github.com/CPJKU/madmom && \
-    pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements.txt
+    pip install --no-cache-dir --only-binary=soundfile -r ${LAMBDA_TASK_ROOT}/requirements.txt && \
+    python -c "import soundfile; v = tuple(map(int, soundfile.__libsndfile_version__.split('.')[:2])); assert v >= (1, 1), f'libsndfile {soundfile.__libsndfile_version__} lacks MP3 support'"
 
 COPY handler.py ${LAMBDA_TASK_ROOT}/
 COPY reaper.py ${LAMBDA_TASK_ROOT}/
