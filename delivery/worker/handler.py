@@ -11,7 +11,7 @@ Consumes SQS messages enqueued by the BFF finalize step
    Rejects: wrong content type, or duration over MAX_SONG_SECONDS (10 min).
 3. Download to /tmp, run jukebox.InfiniteJukebox. When a validated
    hash-keyed SOW beat grid exists at `beat-grids/<content_hash>.json`,
-   reuse it; otherwise fall back to madmom. Beat caches redirect to /tmp —
+   reuse it; otherwise fall back to madmom. Analysis uses /tmp —
    the image root filesystem is read-only-sized, not /tmp.
 4. Serialize the Analysis as JSON (the legacy gzipped-pickle format is dead,
    ADR-0001) and PUT it to `analysis/<content_hash>.json` — hash-keyed, so
@@ -387,37 +387,40 @@ def _analyze(r2, conn, song_id: str, audio_key: str) -> None:
         local_path = os.path.join(workdir, "audio")
         r2.download_file(R2_BUCKET, audio_key, local_path)
 
-        # ---- run the analysis; beat caches are written next to the audio
-        # file (already /tmp) so the read-only image FS is never touched ----
-        import numpy as np
-
-        from jukebox import InfiniteJukebox  # deferred: heavy imports
+        # ---- run the analysis in /tmp (the image FS is never touched) ----
+        from jukebox import AnalysisInputError, InfiniteJukebox  # deferred: heavy imports
 
         def _progress(pct: float, message: str) -> None:
             LOGGER.info("song %s: %.0f%% %s", song_id, pct * 100, message)
 
-        # starting_beat_cache=np.array([]) is the documented "no cache" value
-        # (the constructor calls .size on it unconditionally). A SOW grid is
-        # relative to the untrimmed file; jukebox shifts it after trimming.
+        # A SOW grid is relative to the untrimmed file; jukebox shifts it
+        # after trimming. None means no cache.
+        import numpy as np
+
         starting_beat_cache = (
             np.asarray(cached_beat_grid, dtype=float)
             if cached_beat_grid is not None
-            else np.array([])
+            else None
         )
-        jukebox = InfiniteJukebox(
-            filename=local_path,
-            progress_callback=_progress,
-            do_async=False,
-            starting_beat_cache=starting_beat_cache,
-            starting_beat_cache_untrimmed=cached_beat_grid is not None,
-        )
+        try:
+            jukebox = InfiniteJukebox(
+                filename=local_path,
+                progress_callback=_progress,
+                do_async=False,
+                starting_beat_cache=starting_beat_cache,
+                starting_beat_cache_untrimmed=cached_beat_grid is not None,
+                max_duration_seconds=MAX_SONG_SECONDS,
+            )
+        except AnalysisInputError as exc:
+            raise AnalysisError(str(exc)) from exc
 
-        if getattr(jukebox, "duration", None) is None:
+        source_duration = getattr(jukebox, "source_duration", None)
+        if source_duration is None:
             raise AnalysisError("no duration computed from audio")
 
-        if jukebox.duration > MAX_SONG_SECONDS:
+        if source_duration > MAX_SONG_SECONDS:
             raise AnalysisError(
-                f"song is {jukebox.duration:.0f}s long, over the "
+                f"song is {source_duration:.0f}s long, over the "
                 f"{MAX_SONG_SECONDS}s (10 minute) limit"
             )
 
