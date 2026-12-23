@@ -73,6 +73,32 @@ _BOTO_CONFIG = Config(
 )
 
 
+def _seed_numba_cache():
+    """Copy the image's prebaked numba JIT cache into the writable
+    NUMBA_CACHE_DIR (/tmp/numba_cache) before numba imports.
+
+    numba's cache locator writes a probe file even on a cache hit, so it
+    cannot use the read-only /var/task/numba_cache directly. No-op outside
+    the image (no baked dir) or when the target already has files.
+    """
+    seed_dir = os.environ.get("NUMBA_CACHE_SEED_DIR") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "numba_cache"
+    )
+    target = os.environ.get("NUMBA_CACHE_DIR")
+    if not target or not os.path.isdir(seed_dir):
+        return
+    try:
+        if os.path.isdir(target) and any(os.scandir(target)):
+            return
+        shutil.copytree(seed_dir, target, dirs_exist_ok=True)
+    except OSError as exc:
+        # Analysis still works: numba compiles into the writable target.
+        LOGGER.warning("could not seed numba cache from %s: %s", seed_dir, exc)
+
+
+_seed_numba_cache()
+
+
 def _r2_client():
     return boto3.client(
         "s3",

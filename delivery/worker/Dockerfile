@@ -22,8 +22,16 @@ COPY requirements.txt ${LAMBDA_TASK_ROOT}/
 # site-packages __pycache__ — read-only under Lambda's /var/task + /var/lang.
 # Without this every analysis dies at librosa.load with
 # "cannot cache function '__o_fold': no locator available" (RuntimeError from
-# numba's cache locator). /tmp is the only writable dir in Lambda.
-ENV NUMBA_CACHE_DIR=/tmp/numba_cache
+# numba's cache locator). /tmp is the only writable dir in Lambda — and numba's
+# cache locator needs the dir to be writable even on a hit, so the prebaked
+# cache lives read-only at /var/task/numba_cache and handler.py copies it into
+# /tmp/numba_cache at cold start.
+# NUMBA_CPU_NAME/NUMBA_CPU_FEATURES are part of numba's cache key: build and
+# runtime must agree, and "generic" makes the baked cache portable across
+# Lambda host CPUs (measured no slowdown vs host-specific codegen).
+ENV NUMBA_CACHE_DIR=/tmp/numba_cache \
+    NUMBA_CPU_NAME=generic \
+    NUMBA_CPU_FEATURES=""
 
 RUN pip install --no-cache-dir \
       numpy==1.24.3 scipy==1.11.3 \
@@ -44,5 +52,14 @@ RUN pip install --no-cache-dir \
 COPY handler.py ${LAMBDA_TASK_ROOT}/
 COPY reaper.py ${LAMBDA_TASK_ROOT}/
 COPY jukebox/ ${LAMBDA_TASK_ROOT}/jukebox/
+COPY prebake_numba_cache.py ${LAMBDA_TASK_ROOT}/
+
+# Prebake the numba JIT cache so cold starts skip the ~20 s of LLVM
+# compilation the first librosa call would otherwise do.
+RUN mkdir -p /tmp/numba_build && \
+    NUMBA_CACHE_DIR=/tmp/numba_build python ${LAMBDA_TASK_ROOT}/prebake_numba_cache.py && \
+    mkdir -p ${LAMBDA_TASK_ROOT}/numba_cache && \
+    cp -r /tmp/numba_build/. ${LAMBDA_TASK_ROOT}/numba_cache/ && \
+    rm -rf /tmp/numba_build
 
 CMD ["handler.lambda_handler"]
