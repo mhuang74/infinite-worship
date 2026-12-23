@@ -1,11 +1,11 @@
 # Vercel QA preview: branch-linked `qa-infinite-worship.michaelhuang.xyz`
 
 Project: `infinite-worship` in scope `mhuang74s-projects` (project ID
-`prj_nC79v8e5QJU5Yn2d9tNiyKnf5FKb`, root directory `application/frontend`).
+`prj_nC79v8e5QJU5Yn2d9tNiyKnf5FKb`, root directory `delivery/webapp`).
 The QA hostname is a project domain whose `gitBranch` is set to
 `lazy_user_creation_and_ui_fixes`; Vercel automatically assigns it to the
 latest Preview Deployment created from that branch. Its origin is already in
-the R2 CORS allowlist (`infra/terraform.ci.tfvars`).
+the R2 CORS allowlist (`ops/infra/terraform.ci.tfvars`).
 
 ## Steps
 

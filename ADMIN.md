@@ -4,7 +4,7 @@ Operational tasks that are run by hand (or on a schedule) outside the app's norm
 
 ## Sync Lyrics and Song Sections from SOW
 
-`application/frontend/scripts/sync-sow-lyrics-sections.mjs` refreshes Lyrics and Song Sections for existing **Imported Songs** from the SOW Song Catalog.
+`delivery/webapp/scripts/sync-sow-lyrics-sections.mjs` refreshes Lyrics and Song Sections for existing **Imported Songs** from the SOW Song Catalog.
 
 ### What it does
 
@@ -17,10 +17,10 @@ Operational tasks that are run by hand (or on a schedule) outside the app's norm
 ### Prerequisites
 
 - **Node 22** (matching the workflow).
-- Install dependencies once in `application/frontend` so the script resolves `pg` and `@aws-sdk/client-s3` from `application/frontend/node_modules`:
+- Install dependencies once in `delivery/webapp` so the script resolves `pg` and `@aws-sdk/client-s3` from `delivery/webapp/node_modules`:
 
 ```sh
-cd application/frontend
+cd delivery/webapp
 npm ci
 ```
 
@@ -40,12 +40,12 @@ npm ci
 | `SOW_CATALOG_R2_ACCESS_KEY_ID` | SOW catalog read-only access key |
 | `SOW_CATALOG_R2_SECRET_ACCESS_KEY` | SOW catalog read-only secret |
 
-These are the same IW values used by the Vercel BFF plus the SOW catalog read-only values. `AWS_REGION` and SQS variables are not needed. Only the `SOW_CATALOG_*` SOW variables are sanctioned for this app — never use another app's `SOW_*` variables. See [`infra/README.md`](infra/README.md) (Phase 6, weekly lyrics/sections sync) for provisioning.
+These are the same IW values used by the Vercel BFF plus the SOW catalog read-only values. `AWS_REGION` and SQS variables are not needed. Only the `SOW_CATALOG_*` SOW variables are sanctioned for this app — never use another app's `SOW_*` variables. See [`ops/infra/README.md`](ops/infra/README.md) (Phase 6, weekly lyrics/sections sync) for provisioning.
 
-Supply credentials in the process environment. For repeatable local runs, create `application/frontend/.env.local` (it is gitignored — never commit it; `chmod 600` is recommended) with one `KEY=value` line per variable from the table above:
+Supply credentials in the process environment. For repeatable local runs, create `delivery/webapp/.env.local` (it is gitignored — never commit it; `chmod 600` is recommended) with one `KEY=value` line per variable from the table above:
 
 ```sh
-# application/frontend/.env.local (placeholders — fill with real values)
+# delivery/webapp/.env.local (placeholders — fill with real values)
 DATABASE_URL=postgresql://…
 R2_ACCOUNT_ID=…
 R2_BUCKET=infinite-worship-media
@@ -59,7 +59,7 @@ SOW_CATALOG_R2_ACCESS_KEY_ID=…
 SOW_CATALOG_R2_SECRET_ACCESS_KEY=…
 ```
 
-Use the IW values from the main checkout's `application/frontend/.env.local` (or the Vercel BFF environment) and the SOW catalog read-only values from your shell profile (`~/.zshrc` exports) or the GitHub Actions secrets. Set `R2_ENDPOINT` instead of `R2_ACCOUNT_ID` if that is what your IW environment uses — never both.
+Use the IW values from the main checkout's `delivery/webapp/.env.local` (or the Vercel BFF environment) and the SOW catalog read-only values from your shell profile (`~/.zshrc` exports) or the GitHub Actions secrets. Set `R2_ENDPOINT` instead of `R2_ACCOUNT_ID` if that is what your IW environment uses — never both.
 
 On Node ≥ 20.6, load `.env.local` with `--env-file`:
 
@@ -69,9 +69,9 @@ node --env-file=.env.local scripts/sync-sow-lyrics-sections.mjs
 
 Otherwise export the same variables in the shell first.
 
-### Running from `application/frontend`
+### Running from `delivery/webapp`
 
-Every command below can be prefixed with `node --env-file=.env.local` to use `application/frontend/.env.local` (e.g. `node --env-file=.env.local scripts/sync-sow-lyrics-sections.mjs --apply`).
+Every command below can be prefixed with `node --env-file=.env.local` to use `delivery/webapp/.env.local` (e.g. `node --env-file=.env.local scripts/sync-sow-lyrics-sections.mjs --apply`).
 
 Dry run all Songs (default, no writes):
 

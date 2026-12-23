@@ -1,10 +1,10 @@
 # Weekly admin sync: refreshes Lyrics and Song Sections for Songs imported
 # from the SOW Song Catalog when SOW's curated lyrics.lrc or recordings.sections
-# changed since Import. Runs application/frontend/scripts/sync-sow-lyrics-sections.mjs
+# changed since Import. Runs delivery/webapp/scripts/sync-sow-lyrics-sections.mjs
 # with --apply --json; audio, Analysis, and Song status are never touched.
 #
 # Required repository secrets (Settings → Secrets and variables → Actions);
-# these are the same values already set in Vercel for the BFF (infra/README.md
+# these are the same values already set in Vercel for the BFF (ops/infra/README.md
 # Phase 6), plus the SOW catalog read-only credentials:
 #   DATABASE_URL                       IW Neon URI
 #   R2_ENDPOINT or R2_ACCOUNT_ID       IW R2 endpoint (set one)
@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: application/frontend
+        working-directory: delivery/webapp
     steps:
       - uses: actions/checkout@v4
 
@@ -40,7 +40,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: application/frontend/package-lock.json
+          cache-dependency-path: delivery/webapp/package-lock.json
 
       - name: Install dependencies
         run: npm ci

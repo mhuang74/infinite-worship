@@ -2,8 +2,8 @@
 # Environments
 .env
 .env.*
-infra/secrets.env
-infra/secrets.env.backup
+ops/infra/secrets.env
+ops/infra/secrets.env.backup
 
 # Audio files
 *.mp3

@@ -7,7 +7,7 @@ A web app that plays worship songs as a seamless, endless remix: it analyzes a s
 Fully serverless (see `docs/adr/0001-serverless-stack.md`):
 
 - **Frontend + BFF** — Next.js on Vercel. The UI is a single-page client; Next.js API routes (`src/app/api/`) are the only HTTP surface ("BFF"). Deploys via Vercel's git integration.
-- **Worker** — the analysis pipeline (`InfiniteJukebox`, ported into `worker/` as the `jukebox` Python package) runs as a container-image AWS Lambda, triggered from SQS — never synchronously (analysis takes minutes).
+- **Worker** — the analysis pipeline (`InfiniteJukebox`, ported into `delivery/worker/` as the `jukebox` Python package) runs as a container-image AWS Lambda, triggered from SQS — never synchronously (analysis takes minutes).
 - **Storage** — Cloudflare R2: one public-read bucket behind a custom domain holds both audio and Analysis JSON (zero egress fees; CDN-cached playback).
 - **Metadata** — Neon serverless Postgres: the `songs` table with a `pending → processing → ready | failed` status lifecycle.
 
@@ -22,12 +22,17 @@ Data flow (ADR-0002):
 ## Repository Layout
 
 ```
-application/frontend/   Next.js app: UI + BFF API routes (the only app under application/)
-worker/                 jukebox Python package + Lambda handler + Dockerfile + tests
-infra/                  Terraform (R2, SQS+DLQ, Lambda) + Neon SQL schema/migrations
-exploration/            Research notebooks (laplacian segmentation, etc.)
+delivery/webapp/        Next.js app: UI + BFF API routes (the only app under delivery/)
+delivery/worker/        jukebox Python package + Lambda handler + Dockerfile + tests
+ops/infra/              Terraform (R2, SQS+DLQ, Lambda)
+ops/database/           Neon SQL schema + migrations
+labs/                   Research notebooks (laplacian segmentation, etc.)
 music/                  Sample MP3 assets
-docs/adr/               Architecture decision records (0001–0004)
+docs/                   ADRs (`docs/adr/`), agent docs, reports
+specs/                  Specifications
+reports/                Committed reports
+REFERENCE/              Vendored third-party source (ignore/read-only)
+ADMIN.md                Admin runbook
 ```
 
 `REFERENCE/` is vendored third-party source for reading only. The legacy Flask stack (`application/backend/`, docker-compose files, `nginx.conf`, `build.sh`) was **deleted at cutover** (ADR-0003) — see [Cutover](#cutover-issue-25).
@@ -39,7 +44,7 @@ Prerequisites: Node.js ≥ 18.17, Python 3.11, Docker (for local emulators).
 ### Frontend + BFF
 
 ```sh
-cd application/frontend
+cd delivery/webapp
 npm install
 npm run dev        # http://localhost:3000 — UI and API routes together
 npm run lint       # ESLint (next lint)
@@ -64,7 +69,7 @@ docker run -d --name iw-localstack -p 4566:4566 localstack/localstack
 ### Worker
 
 ```sh
-cd worker
+cd delivery/worker
 pip install -e .
 python -m unittest test_remixatron
 ```
@@ -74,8 +79,8 @@ Pins matter here — see the gotchas in `AGENTS.md` before touching `requirement
 ### Database schema
 
 ```sh
-psql "$DATABASE_URL" -f infra/sql/song_schema.sql
-psql "$DATABASE_URL" -f infra/sql/migrations/0001_add_failure_reason.sql   # after base schema
+psql "$DATABASE_URL" -f ops/database/song_schema.sql
+psql "$DATABASE_URL" -f ops/database/migrations/0001_add_failure_reason.sql   # after base schema
 ```
 
 ## Deployment
@@ -98,7 +103,7 @@ Next.js 15 · React 19 · TypeScript · Tailwind CSS 4 · Web Audio API · waves
 
 The in-repo legacy deletion is done (ADR-0003): `application/backend/`, the
 docker-compose files, `dockerfile*`, `nginx.conf`, and `build.sh` are gone;
-`exploration/` is notebooks-only. Remaining decommission steps are cloud-side
+`labs/` is notebooks-only. Remaining decommission steps are cloud-side
 and irreversible — see the checklist in `AGENTS.md`:
 
 - [ ] Delete the legacy public ECR images (`public.ecr.aws/u4p9h6o7/mhuang74/infinite-worship` — 16 images)

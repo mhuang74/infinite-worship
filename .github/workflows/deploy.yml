@@ -1,10 +1,10 @@
-# CI/CD (ADR-0004): on merge to main, ensure infra/ exists (Terraform apply
+# CI/CD (ADR-0004): on merge to main, ensure ops/infra/ exists (Terraform apply
 # creates the ECR repo + Lambda on first run), then build + push the worker
 # container image to ECR, update the worker Lambda's code, and re-apply
 # Terraform so aws_lambda_function.worker picks up the new image_uri.
 #
 # The frontend is NOT deployed here — Vercel's git integration deploys it on
-# push to main (see infra/README.md for the dashboard setup).
+# push to main (see ops/infra/README.md for the dashboard setup).
 #
 # Required repository secrets (Settings → Secrets and variables → Actions);
 # NEW credentials for this app only — never stream-of-worship (SOW_*) values:
@@ -18,7 +18,7 @@
 #   WORKER_R2_ACCESS_KEY_ID      NEW R2 API token access key (worker)
 #   WORKER_R2_SECRET_ACCESS_KEY  NEW R2 API token secret (worker)
 # Non-secret config (media domain, CORS origins) lives in
-# infra/terraform.ci.tfvars, applied via -var-file.
+# ops/infra/terraform.ci.tfvars, applied via -var-file.
 name: deploy
 
 on:
@@ -36,10 +36,10 @@ permissions:
   id-token: write # reserved for future OIDC auth; access keys come from secrets
 
 env:
-  # Single source of truth: infra/variables.tf aws_region default (us-west-2).
+  # Single source of truth: ops/infra/variables.tf aws_region default (us-west-2).
   # Every AWS step and the terraform var use this; change it in one place.
   AWS_REGION: us-west-2
-  # Must be >= 1.10: infra/backend.tf uses `use_lockfile` (S3-native state
+  # Must be >= 1.10: ops/infra/backend.tf uses `use_lockfile` (S3-native state
   # locking), which older Terraform rejects as an unsupported argument.
   # Pinned to match the laptop's local version.
   TF_VERSION: 1.16.4
@@ -74,7 +74,7 @@ jobs:
         run: echo "ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_ENV"
 
       - name: Terraform init
-        working-directory: infra
+        working-directory: ops/infra
         run: terraform init -input=false
 
       # Resolve the image URI the Lambda currently runs so Phase 1 can pin
@@ -99,19 +99,19 @@ jobs:
           else
             # Fresh account: no Lambda yet — Phase 1 will create it pointing at
             # :bootstrap, which only exists after the laptop bootstrap pushes it
-            # (infra/README.md Phase 3). Until then the Lambda-create step fails
+            # (ops/infra/README.md Phase 3). Until then the Lambda-create step fails
             # loudly and the rest of infra is still applied.
             echo "IMAGE_URI=${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/infinite-worship-worker:bootstrap" >> "$GITHUB_ENV"
           fi
 
       # Phase 1 — bootstrap/refresh infra: creates the ECR repo, SQS, IAM,
       # CloudWatch, and the Cloudflare/R2 resources, and re-asserts the
-      # Lambda's non-image config. State is REMOTE (infra/backend.tf: S3
+      # Lambda's non-image config. State is REMOTE (ops/infra/backend.tf: S3
       # backend with S3-native lockfile locking). worker_image_uri is a
       # required variable and is passed explicitly below from the live
       # Lambda config (see the resolve step above).
       - name: Terraform apply (bootstrap infra)
-        working-directory: infra
+        working-directory: ops/infra
         run: terraform apply -auto-approve -input=false -var-file=terraform.ci.tfvars -var "worker_image_uri=$IMAGE_URI"
 
       - name: Login to Amazon ECR
@@ -119,12 +119,12 @@ jobs:
 
       # Phase 2 — build and push the worker image. The ECR repo now exists.
       - name: Build worker image
-        # Name matches infra/worker.tf's aws_ecr_repository.worker
+        # Name matches ops/infra/worker.tf's aws_ecr_repository.worker
         # (${var.resource_prefix}-worker, prefix default infinite-worship).
         run: |
           IMAGE_URI="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/infinite-worship-worker:${{ github.sha }}"
           echo "IMAGE_URI=$IMAGE_URI" >> "$GITHUB_ENV"
-          docker build -t "$IMAGE_URI" worker/
+          docker build -t "$IMAGE_URI" delivery/worker/
 
       - name: Push worker image
         run: docker push "$IMAGE_URI"
@@ -144,7 +144,7 @@ jobs:
             --function-name infinite-worship-worker
 
       - name: Terraform apply (record worker_image_uri)
-        working-directory: infra
+        working-directory: ops/infra
         # The apply fails loudly if any required variable is unset. No step
         # swallows failures anywhere.
         run: |
