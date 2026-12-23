@@ -10,7 +10,12 @@
  * - `parseSongSectionsForSync` mirrors `src/lib/sections.ts` `parseSongSections`.
  */
 import { createHash } from 'node:crypto';
-import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import {
+  S3Client,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+} from '@aws-sdk/client-s3';
 
 /** One `[mm:ss.xx]` or `[mm:ss.xxx]` timestamp tag (mirrors lrc.ts TIME_RE). */
 const TIME_RE = /^(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?$/;
@@ -179,6 +184,57 @@ export async function putIwLyrics(s3, bucket, songId, lyrics) {
       Key: lyricsObjectKey(songId, lyrics.sha256),
       Body: lyrics.text,
       ContentType: 'text/plain; charset=utf-8',
+    }),
+  );
+}
+
+/** Hash-derived IW beat-grid object key: `beat-grids/<content_hash>.json`. */
+export function beatGridObjectKey(contentHash) {
+  return `beat-grids/${contentHash}.json`;
+}
+
+/**
+ * True when IW already has `beat-grids/<content_hash>.json`; false for
+ * NoSuchKey/404, propagating any other R2 error.
+ */
+export async function iwBeatGridExists(s3, bucket, contentHash) {
+  try {
+    await s3.send(
+      new HeadObjectCommand({ Bucket: bucket, Key: beatGridObjectKey(contentHash) }),
+    );
+    return true;
+  } catch (err) {
+    if (isMissingKey(err)) return false;
+    throw err;
+  }
+}
+
+/**
+ * Read SOW's curated `${hashPrefix}/beat_grid.json` as raw bytes. Throws
+ * Error('missing beat grid') on NoSuchKey/404 and propagates other R2 errors.
+ * JSON validity is intentionally left to the Worker (madmom fallback).
+ */
+export async function readSowBeatGrid(s3, bucket, hashPrefix) {
+  try {
+    const obj = await s3.send(
+      new GetObjectCommand({ Bucket: bucket, Key: `${hashPrefix}/beat_grid.json` }),
+    );
+    if (!obj.Body) throw new Error('missing beat grid');
+    return await obj.Body.transformToByteArray();
+  } catch (err) {
+    if (isMissingKey(err)) throw new Error('missing beat grid');
+    throw err;
+  }
+}
+
+/** Write beat-grid bytes into IW's bucket at `beat-grids/<content_hash>.json`. */
+export async function putIwBeatGrid(s3, bucket, contentHash, bytes) {
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: beatGridObjectKey(contentHash),
+      Body: bytes,
+      ContentType: 'application/json',
     }),
   );
 }
