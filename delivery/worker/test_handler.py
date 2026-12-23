@@ -17,6 +17,7 @@ import unittest.mock as mock
 
 import handler
 import reaper
+from jukebox import AnalysisInputError
 
 
 class _FakeCursor:
@@ -55,6 +56,9 @@ class _FakeConn:
 
     def commit(self):
         self.commits += 1
+
+    def rollback(self):
+        pass
 
     def __enter__(self):
         return self
@@ -101,6 +105,7 @@ class _FakeJukebox:
     """Stand-in for InfiniteJukebox: attribute surface _analyze reads."""
 
     duration = 42.0
+    source_duration = 42.0
     tempo = 120.0
     clusters = 3
     beats = []
@@ -166,6 +171,49 @@ class TestAnalysisKeyIsHashKeyed(unittest.TestCase):
         self.assertIn(f"media/{song_id}", update[1][1])
 
 
+class TestAnalysisInputErrorHandling(unittest.TestCase):
+    """AnalysisInputError is a deterministic input failure: mark failed,
+    return 'failed' (no re-raise so the SQS message is consumed)."""
+
+    def _run(self, ctor):
+        song_id = f"imp_{_SHA}"
+        conn = _FakeConn()
+        conn.cursor_obj.stage_fetchall([("pending",)])
+        r2 = _FakeR2()
+        with mock.patch("jukebox.InfiniteJukebox", ctor), \
+             mock.patch.object(handler, "_to_analysis_json", return_value={"beats": []}), \
+             mock.patch.object(handler, "MEDIA_BASE_URL", "https://media.invalid"):
+            status = handler.process_record(
+                {"body": f'{{"song_id": "{song_id}", "audio_key": "media/{song_id}"}}',
+                 "messageId": "m-1"},
+                r2=r2,
+                connect=lambda: conn,
+            )
+        return status, conn
+
+    def test_analysis_input_error_marks_song_failed_and_returns_failed(self):
+        def _raise(*args, **kwargs):
+            raise AnalysisInputError("no beats detected")
+
+        status, conn = self._run(_raise)
+        self.assertEqual(status, "failed")
+        failed = [
+            e for e in conn.cursor_obj.executed
+            if "SET status = 'failed'" in e[0]
+        ]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0][1][0], "no beats detected")
+
+    def test_analyze_passes_duration_ceiling_and_no_cache(self):
+        ctor = mock.Mock(return_value=_FakeJukebox())
+        status, _ = self._run(ctor)
+        self.assertEqual(status, "ready")
+        self.assertEqual(ctor.call_count, 1)
+        kwargs = ctor.call_args.kwargs
+        self.assertEqual(kwargs["max_duration_seconds"], handler.MAX_SONG_SECONDS)
+        self.assertIsNone(kwargs["starting_beat_cache"])
+
+
 class TestBeatGridCache(unittest.TestCase):
     """_analyze reuses a validated hash-keyed beat grid, else falls back."""
 
@@ -198,14 +246,14 @@ class TestBeatGridCache(unittest.TestCase):
     def test_missing_grid_falls_back_to_madmom_path(self):
         kwargs = self._run_analyze(None)
         self.assertFalse(kwargs["starting_beat_cache_untrimmed"])
-        self.assertEqual(kwargs["starting_beat_cache"].size, 0)
+        self.assertIsNone(kwargs["starting_beat_cache"])
 
     def test_invalid_grid_falls_back_to_madmom_path(self):
         kwargs = self._run_analyze(
             json.dumps(self._payload(content_hash="ab" * 32)).encode()
         )
         self.assertFalse(kwargs["starting_beat_cache_untrimmed"])
-        self.assertEqual(kwargs["starting_beat_cache"].size, 0)
+        self.assertIsNone(kwargs["starting_beat_cache"])
 
     def test_grid_read_error_falls_back_to_madmom_path(self):
         r2 = _FakeR2()
@@ -216,7 +264,7 @@ class TestBeatGridCache(unittest.TestCase):
         r2.get_object = fail_get_object
         kwargs = self._run_analyze(None, r2=r2)
         self.assertFalse(kwargs["starting_beat_cache_untrimmed"])
-        self.assertEqual(kwargs["starting_beat_cache"].size, 0)
+        self.assertIsNone(kwargs["starting_beat_cache"])
 
     def test_validate_rejects_bad_schema_and_unsorted_beats(self):
         self.assertIsNotNone(handler._validate_beat_grid(self._payload(), _SHA))

@@ -1,45 +1,317 @@
+import os
+import tempfile
 import unittest
+import wave
+
 import numpy as np
+import unittest.mock as mock
 
-from jukebox import InfiniteJukebox
-from jukebox.remixatron import _align_beat_cache
-
-
-class TestMatrixSymmetrization(unittest.TestCase):
-    def setUp(self):
-        """Set up test matrices that will be used across multiple tests"""
-        self.jukebox = InfiniteJukebox.__new__(InfiniteJukebox)
-        self.test_cases = [
-            np.array([[1, 2, 3],
-                     [4, 5, 6],
-                     [7, 8, 9]], dtype=float),
-            np.array([[1, 2],
-                     [3, 4]], dtype=float),
-            np.random.rand(5,5),  # Random 5x5 matrix
-        ]
-    def test_symmetrize_matrix_output_is_symmetric(self):
-        """Test that symmetrize_matrix output is symmetric"""
-        for i, test_matrix in enumerate(self.test_cases):
-            with self.subTest(test_case=i):
-                result = self.jukebox.symmetrize_matrix(test_matrix)
-                is_symmetric = np.allclose(result, result.T)
-                if not is_symmetric:
-                    print(f"\nTest case {i+1} failed symmetry check:")
-                    print("Original matrix:")
-                    print(test_matrix)
-                    print("\nResult matrix:")
-                    print(result)
-                    print("\nTransposed result matrix:")
-                    print(result.T)
-                self.assertTrue(is_symmetric,
-                              f"symmetrize_matrix output is not symmetric for test case {i+1}")
+from jukebox import AnalysisInputError, InfiniteJukebox
+from jukebox import remixatron
+from jukebox.remixatron import (
+    _align_beat_cache,
+    _build_jump_candidates,
+    _cluster_from_synced_features,
+    _combine_affinity,
+    _normalized_laplacian,
+    _normalize_embedding,
+    _path_affinity,
+    _segment_stats_from_labels,
+    _smooth_affinity,
+)
 
 
-    def test_symmetrize_matrix_non_square_input(self):
-        """Test that symmetrize_matrix properly handles non-square matrices"""
-        non_square = np.array([[1, 2, 3], [4, 5, 6]], dtype=float)  # 2x3 matrix
+def _write_wav(path, samples, sample_rate=44100):
+    arr = (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2")
+    with wave.open(path, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(arr.tobytes())
+
+
+class TestLinearAlgebraHelpers(unittest.TestCase):
+    def test_smooth_affinity_is_exact_symmetric_and_preserves_diagonal(self):
+        R = np.array(
+            [
+                [1.0, 2.0, 3.0, 4.0],
+                [9.0, 5.0, 6.0, 7.0],
+                [8.0, 0.5, 9.0, 10.0],
+                [1.5, 2.5, 3.5, 11.0],
+            ]
+        )
+        result = _smooth_affinity(R, size=3)
+        self.assertTrue(np.array_equal(result, result.T))
+        self.assertTrue(np.array_equal(np.diag(result), np.diag(R)))
+
+    def test_smooth_affinity_rejects_non_square(self):
         with self.assertRaises(ValueError):
-            self.jukebox.symmetrize_matrix(non_square)
+            _smooth_affinity(np.zeros((2, 3)))
+
+    def test_normalized_laplacian_handles_isolated_vertex(self):
+        A = np.array(
+            [
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+            ]
+        )
+        L = _normalized_laplacian(A)
+        self.assertTrue(np.isfinite(L).all())
+        self.assertTrue(np.array_equal(L, L.T))
+        self.assertTrue(np.array_equal(L[2, :], np.zeros(3)))
+        self.assertTrue(np.array_equal(L[:, 2], np.zeros(3)))
+
+    def test_normalized_laplacian_rejects_nonfinite(self):
+        with self.assertRaises(ValueError):
+            _normalized_laplacian(np.array([[0.0, np.nan], [np.nan, 0.0]]))
+
+    def test_normalized_laplacian_of_zero_affinity_is_zero(self):
+        L = _normalized_laplacian(np.zeros((4, 4)))
+        self.assertTrue(np.array_equal(L, np.zeros((4, 4))))
+
+    def test_normalize_embedding_zero_norm_rows_become_zero(self):
+        evecs = np.array([[1.0, 0.0], [0.0, 0.0], [3.0, 4.0]])
+        Cnorm = np.cumsum(evecs**2, axis=1) ** 0.5
+        X = _normalize_embedding(evecs, Cnorm, 2)
+        self.assertTrue(np.isfinite(X).all())
+        self.assertTrue(np.array_equal(X[1], np.zeros(2)))
+        self.assertTrue(np.allclose(X[0], [1.0, 0.0]))
+
+
+class TestAffinityGuards(unittest.TestCase):
+    def test_all_equal_path_distances_produce_finite_affinity(self):
+        Msync = np.zeros((4, 6))
+        R_path = _path_affinity(Msync)
+        self.assertTrue(np.isfinite(R_path).all())
+        self.assertTrue(np.array_equal(np.diag(R_path), np.zeros(6)))
+        A = _combine_affinity(np.zeros((6, 6)), R_path)
+        self.assertTrue(np.isfinite(A).all())
+        self.assertTrue(np.allclose(A, R_path))
+
+    def test_zero_mu_denominator_leaves_finite_affinity(self):
+        A = _combine_affinity(np.zeros((4, 4)), np.zeros((4, 4)))
+        self.assertTrue(np.isfinite(A).all())
+        self.assertTrue(np.array_equal(A, np.zeros((4, 4))))
+
+    def test_nonfinite_path_distance_is_rejected(self):
+        with self.assertRaises(AnalysisInputError):
+            _path_affinity(np.array([[0.0, np.nan, 1.0], [0.0, 0.0, 1.0]]))
+
+
+class TestSegmentStats(unittest.TestCase):
+    def test_trailing_single_segment_is_counted(self):
+        ratio, min_segment_len = _segment_stats_from_labels([0, 0, 1, 1, 2])
+        self.assertEqual(min_segment_len, 1)
+        self.assertEqual(ratio, 1.0)
+
+    def test_class_alias_matches_module_helper(self):
+        self.assertEqual(
+            InfiniteJukebox._segment_stats_from_labels([0, 0, 1, 1, 2]),
+            _segment_stats_from_labels([0, 0, 1, 1, 2]),
+        )
+
+
+class TestJumpCandidates(unittest.TestCase):
+    def _make_beats(self, n=10):
+        beats = []
+        for i in range(n):
+            beats.append(
+                {
+                    "id": i,
+                    "cluster": 0,
+                    "segment": 0,
+                    "is": 0,
+                    "start": float(i),
+                    "duration": 1.0,
+                }
+            )
+        return beats
+
+    def test_candidates_exclude_target_and_same_segment_in_ascending_order(self):
+        beats = self._make_beats(10)
+        for cid in (1, 5, 9):
+            beats[cid]["cluster"] = 1
+            beats[cid]["segment"] = cid
+        beats[5]["segment"] = 0  # same segment as beat 0 -> excluded
+
+        _build_jump_candidates(beats)
+
+        self.assertEqual(beats[0]["jump_candidates"], [9])
+        self.assertNotIn(1, beats[0]["jump_candidates"])
+
+    def test_arrival_order_is_ascending(self):
+        beats = self._make_beats(10)
+        for cid in (1, 5, 9):
+            beats[cid]["cluster"] = 1
+            beats[cid]["segment"] = cid
+
+        _build_jump_candidates(beats)
+
+        self.assertEqual(beats[0]["jump_candidates"], [5, 9])
+
+    def test_single_segment_song_yields_empty_lists_without_raising(self):
+        beats = self._make_beats(6)
+        _build_jump_candidates(beats)
+        for beat in beats:
+            self.assertEqual(beat["jump_candidates"], [])
+
+
+class TestSpectralRobustness(unittest.TestCase):
+    def test_short_songs_and_constant_features_do_not_raise(self):
+        for B in range(2, 9):
+            with self.subTest(B=B):
+                Csync = np.vstack(
+                    [
+                        np.arange(B, dtype=float),
+                        np.arange(B, dtype=float) ** 2,
+                        np.ones(B),
+                    ]
+                )
+                Msync = np.vstack(
+                    [np.arange(B, dtype=float) * 0.5, np.arange(B, dtype=float)]
+                )
+                clusters, seg_ids = _cluster_from_synced_features(
+                    Csync, Msync, 0
+                )
+                self.assertIsInstance(clusters, int)
+                self.assertGreaterEqual(clusters, 1)
+                self.assertEqual(len(seg_ids), B)
+
+        for B in (9, 10, 20):
+            with self.subTest(constant_B=B):
+                Csync = np.ones((4, B))
+                Msync = np.vstack([np.arange(B, dtype=float)])
+                clusters, seg_ids = _cluster_from_synced_features(
+                    Csync, Msync, 0
+                )
+                self.assertIsInstance(clusters, int)
+                self.assertGreaterEqual(clusters, 1)
+                self.assertEqual(len(seg_ids), B)
+
+    def test_varying_features_for_longer_songs_cluster_validly(self):
+        for B in (9, 10, 12):
+            with self.subTest(B=B):
+                x = np.arange(B, dtype=float)
+                Csync = np.vstack([x, np.sin(x), np.cos(x)])
+                Msync = np.vstack([x * 0.25, np.sin(x)])
+                clusters, seg_ids = _cluster_from_synced_features(
+                    Csync, Msync, 0
+                )
+                self.assertIsInstance(clusters, int)
+                self.assertGreaterEqual(clusters, 1)
+                self.assertEqual(len(seg_ids), B)
+
+    def test_zero_affinity_graph_returns_one_cluster_all_zero_labels(self):
+        Csync = np.ones((3, 6))
+        Msync = np.ones((2, 6))
+        zeros = np.zeros((6, 6))
+        for requested in (0, 2):
+            with self.subTest(requested=requested):
+                with mock.patch.object(
+                    remixatron, "_recurrence_affinity", return_value=zeros
+                ), mock.patch.object(
+                    remixatron, "_path_affinity", return_value=zeros
+                ):
+                    clusters, seg_ids = _cluster_from_synced_features(
+                        Csync, Msync, requested
+                    )
+                self.assertEqual(clusters, 1)
+                self.assertTrue(
+                    np.array_equal(seg_ids, np.zeros(6, dtype=int))
+                )
+
+    def test_fixed_cluster_count_validation(self):
+        Csync = np.vstack([np.arange(5.0), np.arange(5.0) ** 2])
+        Msync = np.vstack([np.arange(5.0)])
+        for bad in (0.5, "2", -1, 6, True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    _cluster_from_synced_features(Csync, Msync, bad)
+
+
+class TestInputValidation(unittest.TestCase):
+    def test_silent_audio_after_trim_raises_before_features(self):
+        # Digital silence is left untrimmed by librosa.effects.trim(ref=np.max);
+        # the post-trim peak check must reject it before CQT/KMeans.
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "silent.wav")
+            _write_wav(path, np.zeros(44100))
+            with mock.patch.object(remixatron.librosa, "cqt") as cqt:
+                with self.assertRaises(AnalysisInputError) as ctx:
+                    InfiniteJukebox(filename=path)
+            self.assertIn("silent", str(ctx.exception).lower())
+            cqt.assert_not_called()
+
+    def test_too_short_audio_raises_before_features(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "short.wav")
+            _write_wav(path, np.ones(1000) * 0.1)
+            with mock.patch.object(remixatron.librosa, "cqt") as cqt:
+                with self.assertRaises(AnalysisInputError) as ctx:
+                    InfiniteJukebox(filename=path)
+            self.assertIn("short", str(ctx.exception).lower())
+            cqt.assert_not_called()
+
+    def test_max_duration_raises_before_features(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "long.wav")
+            rng = np.random.default_rng(0)
+            _write_wav(path, rng.normal(0, 0.1, size=44100))
+            with mock.patch.object(remixatron.librosa, "cqt") as cqt:
+                with self.assertRaises(AnalysisInputError) as ctx:
+                    InfiniteJukebox(filename=path, max_duration_seconds=0.5)
+            self.assertIn("limit", str(ctx.exception).lower())
+            cqt.assert_not_called()
+
+    def test_malformed_nonempty_starting_beat_cache_raises_value_error(self):
+        bad_caches = [
+            np.array([1.0, 2.0]),
+            np.zeros((2, 3)),
+            np.array([[0.0, 0.0], [np.nan, 0.0]]),
+            np.array([[-1.0, 0.0], [0.0, 0.0]]),
+            np.array([[1.0, 0.0], [0.5, 0.0]]),
+        ]
+        for bad in bad_caches:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    InfiniteJukebox(
+                        filename="unused",
+                        starting_beat_cache=bad,
+                    )
+
+    def test_none_cache_runs_without_npy_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            audio_path = os.path.join(td, "audio")
+            rng = np.random.default_rng(1)
+            y = rng.normal(0, 0.1, size=(2, 44100)).astype(np.float32)
+            downbeats = np.array(
+                [[0.05 * i, 1] for i in range(1, 12)], dtype=float
+            )
+
+            class _Proc:
+                def __call__(self, act):
+                    return downbeats
+
+            with mock.patch.object(
+                remixatron, "_load_audio", return_value=(y, 44100)
+            ), mock.patch.object(
+                remixatron.madmom.features,
+                "DBNDownBeatTrackingProcessor",
+                return_value=_Proc(),
+            ), mock.patch.object(
+                remixatron.madmom.features,
+                "RNNDownBeatProcessor",
+                return_value=lambda audio: None,
+            ):
+                jukebox = InfiniteJukebox(filename=audio_path, clusters=2)
+
+            self.assertFalse(os.path.exists(audio_path + ".npy"))
+            self.assertGreaterEqual(len(jukebox.beats), 2)
+            self.assertEqual(jukebox.duration, jukebox.trimmed_duration)
+            self.assertGreaterEqual(jukebox.source_duration, jukebox.duration)
+            for beat in jukebox.beats:
+                self.assertIn("jump_candidates", beat)
 
 
 class TestAlignBeatCache(unittest.TestCase):

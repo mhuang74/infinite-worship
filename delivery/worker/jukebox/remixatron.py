@@ -31,17 +31,350 @@ be signaled when the processing is complete. The default mode is to run synchron
 
 """
 
-import collections
+import io
+import threading
+import wave
+
 import librosa
 import madmom
-import math
-import random
-import scipy
-import threading
-
 import numpy as np
+import scipy.linalg
+import scipy.ndimage
 import sklearn.cluster
 import sklearn.metrics
+from librosa.util.exceptions import ParameterError
+
+try:
+    import soundfile
+except ImportError:  # pragma: no cover - backend availability is checked by preflight
+    soundfile = None
+
+try:
+    import audioread
+except ImportError:  # pragma: no cover - backend availability is checked by preflight
+    audioread = None
+
+
+MIN_ANALYSIS_SAMPLES = 2048
+_SILENCE_PEAK = 1e-6
+_DECODER_PREFLIGHT_DONE = False
+
+
+class AnalysisInputError(Exception):
+    """Deterministic input/audio failure (undecodable, silent, too short,
+    too long, no beats, or insufficient beats). The handler maps this to a
+    terminal Song `failed` status with the message as `failure_reason`."""
+
+
+def _decoder_error_classes():
+    errors = [EOFError]
+    if soundfile is not None:
+        errors.append(getattr(soundfile, "LibsndfileError", soundfile.SoundFileError))
+    if audioread is not None:
+        errors.append(audioread.DecodeError)
+    return tuple(errors)
+
+
+def _tiny_wav_bytes():
+    """Build a valid, tiny in-memory WAV for decoder preflight."""
+    buf = io.BytesIO()
+    sample_rate = 22050
+    samples = (
+        np.sin(np.linspace(0.0, 2.0 * np.pi * 440.0 * 1024.0 / sample_rate, 1024))
+        * 8000.0
+    ).astype("<i2")
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(samples.tobytes())
+    return buf.getvalue()
+
+
+def _ensure_decoder_available():
+    """One-time process decoder preflight.
+
+    A broken decoder backend is infrastructure, not bad audio: raise
+    RuntimeError so the handler retries instead of marking songs failed.
+    """
+    global _DECODER_PREFLIGHT_DONE
+    if _DECODER_PREFLIGHT_DONE:
+        return
+    try:
+        y, _ = librosa.load(io.BytesIO(_tiny_wav_bytes()), sr=None, mono=False)
+    except Exception as exc:
+        raise RuntimeError(f"audio decoder preflight failed: {exc}") from exc
+    if np.asarray(y).size == 0:
+        raise RuntimeError("audio decoder preflight produced no samples")
+    _DECODER_PREFLIGHT_DONE = True
+
+
+def _load_audio(filename):
+    """Decode `filename`, translating decoder input failures into
+    AnalysisInputError while letting infrastructure failures propagate."""
+    _ensure_decoder_available()
+    try:
+        y, sr = librosa.load(filename, mono=False, sr=44100)
+    except _decoder_error_classes() as exc:
+        if audioread is not None and isinstance(exc, audioread.NoBackendError):
+            raise
+        raise AnalysisInputError(f"could not decode audio: {exc}") from exc
+    return y, sr
+
+
+def _smooth_affinity(R, size=7):
+    """Median-smooth each upper diagonal of R and mirror it to the lower.
+
+    The result is exactly symmetric by construction; the main diagonal is
+    copied unchanged.
+    """
+    R = np.asarray(R)
+    if R.ndim != 2 or R.shape[0] != R.shape[1]:
+        raise ValueError("Input matrix must be square for affinity smoothing.")
+    n = R.shape[0]
+    out = np.array(R, dtype=float, copy=True)
+    for offset in range(1, n):
+        diag = np.diagonal(R, offset=offset)
+        smoothed_diag = scipy.ndimage.median_filter(
+            diag, size=size, mode="nearest"
+        )
+        idx = np.arange(n - offset)
+        out[idx, idx + offset] = smoothed_diag
+        out[idx + offset, idx] = smoothed_diag
+    return out
+
+
+def _normalized_laplacian(A):
+    """Return the symmetric normalized Laplacian of affinity A.
+
+    Requires a square, finite A. Isolated (zero-degree) vertices get zero
+    rows and columns, including the diagonal, instead of dividing by zero.
+    """
+    A = np.asarray(A)
+    if A.ndim != 2 or A.shape[0] != A.shape[1]:
+        raise ValueError("Input affinity matrix must be square.")
+    if not np.isfinite(A).all():
+        raise ValueError("Input affinity matrix must be finite.")
+    A = 0.5 * (A + A.T)
+    n = A.shape[0]
+    degree = A.sum(axis=1)
+    inv_sqrt = np.zeros(n, dtype=float)
+    positive = degree > 0
+    inv_sqrt[positive] = 1.0 / np.sqrt(degree[positive])
+    L = np.eye(n, dtype=float) - (inv_sqrt[:, None] * A) * inv_sqrt[None, :]
+    L = 0.5 * (L + L.T)
+    isolated = ~positive
+    if np.any(isolated):
+        L[isolated, :] = 0.0
+        L[:, isolated] = 0.0
+    return np.ascontiguousarray(L)
+
+
+def _normalize_embedding(evecs, Cnorm, k):
+    """Normalize each row of the first k eigenvectors by its k-th cumulative
+    norm, setting zero-norm rows to zero."""
+    numerator = np.asarray(evecs)[:, :k]
+    denom = np.asarray(Cnorm)[:, k - 1:k]
+    out = np.zeros_like(numerator, dtype=float)
+    np.divide(numerator, denom, out=out, where=denom != 0)
+    return out
+
+
+def _segment_stats_from_labels(labels):
+    """Compute the segment/cluster ratio and minimum contiguous run length."""
+    labels = list(labels)
+    if not labels:
+        return 0.0, 0
+    segment_lengths = []
+    current_label = labels[0]
+    current_length = 1
+    for label in labels[1:]:
+        if label == current_label:
+            current_length += 1
+        else:
+            segment_lengths.append(current_length)
+            current_label = label
+            current_length = 1
+    segment_lengths.append(current_length)
+    clusters = len(set(labels))
+    ratio = float(len(segment_lengths)) / float(clusters) if clusters else 0.0
+    return ratio, min(segment_lengths)
+
+
+def _build_jump_candidates(beats):
+    """Assign `jump_candidates` to each beat dict and return the beat list.
+
+    Candidates share the target beat's (cluster, is, id % 4) group, exclude
+    the target ordinal beat and beats in the current beat's segment, and stay
+    in ascending id order.
+    """
+    n = len(beats)
+    if n == 0:
+        return beats
+
+    groups = {}
+    for beat in beats:
+        key = (beat["cluster"], beat["is"], beat["id"] % 4)
+        groups.setdefault(key, []).append(beat["id"])
+    for ids in groups.values():
+        ids.sort()
+
+    last_beat = beats[-1]
+    last_id = last_beat["id"]
+    wrap_target = next(
+        (
+            b["id"]
+            for b in beats
+            if b["cluster"] == last_beat["cluster"]
+            and b["id"] % 4 == (last_id + 1) % 4
+            and b["id"] <= n / 2
+        ),
+        0,
+    )
+
+    for i, beat in enumerate(beats):
+        target_id = i + 1 if i < n - 1 else wrap_target
+        target = beats[target_id]
+        key = (target["cluster"], target["is"], target["id"] % 4)
+        beat["jump_candidates"] = [
+            cid
+            for cid in groups.get(key, [])
+            if cid != target_id and beats[cid]["segment"] != beat["segment"]
+        ]
+    return beats
+
+
+def _recurrence_affinity(Csync):
+    """Build the smoothed recurrence affinity, falling back to zero affinity
+    when the graph is too short, degenerate, or empty."""
+    B = Csync.shape[1]
+    if B < 5:
+        R = np.zeros((B, B))
+    elif not np.isfinite(Csync).all() or np.unique(Csync, axis=1).shape[1] < 2:
+        R = np.zeros((B, B))
+    else:
+        width = min(3, max(1, (B - 1) // 2 - 1))
+        try:
+            R = librosa.segment.recurrence_matrix(
+                Csync, width=width, mode="affinity", sym=True
+            )
+        except ParameterError as exc:
+            if "Cannot estimate bandwidth from an empty graph" in str(exc):
+                R = np.zeros((B, B))
+            else:
+                raise
+    return _smooth_affinity(R, size=7)
+
+
+def _path_affinity(Msync):
+    """Build the temporal path affinity from synced MFCC features."""
+    path_distance = np.sum(np.diff(Msync, axis=1) ** 2, axis=0)
+    if not np.isfinite(path_distance).all():
+        raise AnalysisInputError("audio features are not finite")
+    sigma = max(float(np.median(path_distance)), np.finfo(np.float64).eps)
+    path_sim = np.exp(-np.minimum(path_distance / sigma, 745.0))
+    return np.diag(path_sim, k=1) + np.diag(path_sim, k=-1)
+
+
+def _combine_affinity(Rf, R_path):
+    """Combine recurrence and path affinities with a guarded mu weighting."""
+    deg_path = np.sum(R_path, axis=1)
+    deg_rec = np.sum(Rf, axis=1)
+    denom = float(np.sum((deg_path + deg_rec) ** 2))
+    if denom == 0.0 or not np.any(deg_rec > 0):
+        mu = 0.0
+    else:
+        mu = float(deg_path.dot(deg_path + deg_rec) / denom)
+    A = mu * Rf + (1.0 - mu) * R_path
+    if not np.isfinite(A).all():
+        raise AnalysisInputError("audio similarity graph is not finite")
+    return A
+
+
+def _select_best_clusters(evecs, Cnorm, progress=None):
+    """Choose the best automatic cluster count and labels."""
+    B = evecs.shape[0]
+    best_score = -np.inf
+    best_cluster_size = 1
+    best_labels = np.zeros(B, dtype=int)
+
+    for n_clusters in range(min(48, B - 1), 1, -1):
+        if progress is not None:
+            progress(0.51, "Testing a cluster value of %d..." % n_clusters)
+        X = _normalize_embedding(evecs, Cnorm, n_clusters)
+        clusterer = sklearn.cluster.KMeans(
+            n_clusters=n_clusters, max_iter=300, random_state=0, n_init=20
+        )
+        cluster_labels = clusterer.fit_predict(X)
+        if len(np.unique(cluster_labels)) != n_clusters:
+            continue
+        try:
+            silhouette_avg = sklearn.metrics.silhouette_score(X, cluster_labels)
+        except ValueError:
+            continue
+        if not np.isfinite(silhouette_avg):
+            continue
+        ratio, min_segment_len = _segment_stats_from_labels(
+            cluster_labels.tolist()
+        )
+        orphan_scaler = 0.8 if min_segment_len == 1 else 1.0
+        cluster_score = silhouette_avg * min(ratio, 4.0) * orphan_scaler
+        if cluster_score > best_score:
+            best_score = cluster_score
+            best_cluster_size = n_clusters
+            best_labels = cluster_labels
+
+    return int(best_cluster_size), best_labels
+
+
+def _cluster_from_synced_features(Csync, Msync, requested_clusters, progress=None):
+    """Cluster beats from synced CQT/MFCC features.
+
+    Returns `(clusters, seg_ids)` where `seg_ids` has one label per beat.
+    """
+    B = Csync.shape[1]
+    if Msync.shape[1] != B:
+        raise AnalysisInputError("audio has too few beats to analyze")
+
+    auto = requested_clusters == 0
+    if not auto:
+        if isinstance(requested_clusters, bool) or not isinstance(
+            requested_clusters, (int, np.integer)
+        ):
+            raise ValueError("clusters must be an integer")
+        k = int(requested_clusters)
+        if not (1 <= k <= B):
+            raise ValueError(f"clusters must be between 1 and {B}")
+    else:
+        k = 0
+
+    if (auto and B < 3) or (not auto and k == 1):
+        return 1, np.zeros(B, dtype=int)
+
+    Rf = _recurrence_affinity(Csync)
+    R_path = _path_affinity(Msync)
+    A = _combine_affinity(Rf, R_path)
+
+    degree = A.sum(axis=1)
+    if np.count_nonzero(degree > 0) < 2 or not np.any(A > 0):
+        return 1, np.zeros(B, dtype=int)
+
+    L = _normalized_laplacian(A)
+    k_max = min(48, B - 1) if auto else k
+    _, evecs = scipy.linalg.eigh(
+        L, subset_by_index=[0, k_max - 1], check_finite=True
+    )
+    Cnorm = np.cumsum(evecs**2, axis=1) ** 0.5
+
+    if auto:
+        return _select_best_clusters(evecs, Cnorm, progress=progress)
+
+    X = _normalize_embedding(evecs, Cnorm, k)
+    seg_ids = sklearn.cluster.KMeans(
+        n_clusters=k, max_iter=300, random_state=0, n_init=20
+    ).fit_predict(X)
+    return int(len(np.unique(seg_ids))), seg_ids
+
 
 
 def _align_beat_cache(downbeats, trim_index, sample_rate):
@@ -70,12 +403,8 @@ class InfiniteJukebox(object):
 
     This class will take an audio file (wav, mp3, ogg, etc) and
     (a) decompose it into individual beats, (b) find the tempo
-    of the track, and (c) create a play path that you can use
-    to play the song approx infinitely.
-
-    The idea is that it will find and cluster beats that are
-    musically similar and return them to you so you can automatically
-    'remix' the song.
+    of the track, and (c) cluster beats by musical similarity so you can
+    automatically 'remix' the song.
 
     Attributes:
 
@@ -83,108 +412,74 @@ class InfiniteJukebox(object):
                  playback can begin. This is only defined if you pass do_async=True in the
                  constructor.
 
-       duration: the duration (in seconds) of the track after the leading and trailing silences
-                 have been removed.
+       duration: the duration (in seconds) of the trimmed track (leading and trailing
+                 silence removed). Beat timestamps are on this trimmed timeline.
 
-      raw_audio: an array of numpy.Int16 that is suitable for using for playback via pygame
-                 or similar modules. If the audio is mono then the shape of the array will
-                 be (bytes,). If it's stereo, then the shape will be (2,bytes).
+source_duration: the original decoded duration (in seconds), before trimming.
 
-    sample_rate: the sample rate from the audio file. Usually 44100 or 48000
+sample_rate: the sample rate from the audio file. Usually 44100 or 48000.
 
        clusters: the number of clusters used to group the beats. If you pass in a value, then
                  this will be reflected here. If you let the algorithm decide, then auto-generated
                  value will be reflected here.
 
-          beats: a dictionary containing the individual beats of the song in normal order. Each
-                 beat will have the following keys:
+          beats: a list of beat dictionaries in normal order. Each beat has:
 
                          id: the ordinal position of the beat in the song
-                      start: the time (in seconds) in the song where this beat occurs
+                      start: the time (in seconds) on the trimmed timeline where this beat occurs
                    duration: the duration (in seconds) of the beat
-                     buffer: an array of audio bytes for this beat. it is just raw_audio[start:start+duration]
                     cluster: the cluster that this beat most closely belongs. Beats in the same cluster
-                             have similar harmonic (timbre) and chromatic (pitch) characteristics. They
-                             will "sound similar"
+                             have similar harmonic (timbre) and chromatic (pitch) characteristics.
                     segment: the segment to which this beat belongs. A 'segment' is a contiguous block of
                              beats that belong to the same cluster.
                   amplitude: the loudness of the beat
-                       next: the next beat to play after this one, if playing sequentially
-            jump_candidates: a list of the other beats in the song to which it is reasonable to jump. Those beats
-                             (a) are in the same cluster as the NEXT oridnal beat, (b) are of the same segment position
-                             as the next ordinal beat, (c) are in the same place in the measure as the NEXT beat,
-                             (d) but AREN'T the next beat.
-
-                 An example of playing the first 32 beats of a song:
-
-                    from jukebox import InfiniteJukebox
-                    from pygame import mixer
-                    import time
-
-                    jukebox = InfiniteJukebox('some_file.mp3')
-
-                    pygame.mixer.init(frequency=jukebox.sample_rate)
-                    channel = pygame.mixer.Channel(0)
-
-                    for beat in jukebox.beats[0:32]:
-                        snd = pygame.Sound(buffer=beat['buffer'])
-                        channel.queue(snd)
-                        time.sleep(beat['duration'])
-
-    play_vector: a beat play list of 1024^2 items. This represents a pre-computed
-                 remix of this song that will last beat['duration'] * 1024 * 1024
-                 seconds long. A song that is 120bpm will have a beat duration of .5 sec,
-                 so this playlist will last .5 * 1024 * 1024 seconds -- or 145.67 hours.
-
-                 Each item contains:
-
-                    beat: an index into the beats array of the beat to play
-                 seq_len: the length of the musical sequence being played
-                          in this part of play_vector.
-                 seq_pos: this beat's position in seq_len. When
-                          seq_len - seq_pos == 0 the song will "jump"
-
+                         is: this beat's position within its segment
+                   quartile: the quartile of the song this beat belongs to (0-3)
+            jump_candidates: a list of other beats in the song to which it is reasonable to jump. Those
+                             beats share the target beat's cluster, segment position, and measure position,
+                             but are neither the next ordinal beat nor in the current beat's segment.
     """
 
-    def __init__(self, filename, start_beat=1, clusters=0, progress_callback=None,
-                 do_async=False, use_v1=False, starting_beat_cache=None,
-                 starting_beat_cache_untrimmed=False):
+    def __init__(self, filename, start_beat=0, clusters=0, progress_callback=None,
+                 do_async=False, starting_beat_cache=None,
+                 starting_beat_cache_untrimmed=False, max_duration_seconds=None):
 
         """ The constructor for the class. Also starts the processing thread.
 
             Args:
 
                 filename: the path to the audio file to process
-              start_beat: the first beat to play in the file. Should almost always be 1,
-                          but you can override it to skip into a specific part of the song.
+              start_beat: the first beat to play in the file. Defaults to 0.
                 clusters: the number of similarity clusters to compute. The DEFAULT value
                           of 0 means that the code will try to automatically find an optimal
-                          cluster. If you specify your own value, it MUST be non-negative. Lower
-                          values will create more promiscuous jumps. Larger values will create higher quality
+                          cluster. If you specify your own value, it MUST be an integer
+                          between 1 and the number of beats. Lower values will create more
+                          promiscuous jumps. Larger values will create higher quality
                           matches, but run the risk of jumps->0 -- which will just loop the
                           audio sequentially ~forever.
-       progress_callback: a callback function that will get periodic satatus updates as
+       progress_callback: a callback function that will get periodic status updates as
                           the audio file is processed. MUST be a function that takes 2 args:
 
                              percent_complete: FLOAT between 0.0 and 1.0
                                       message: STRING with the progress message
-                  use_v1: set to True if you want to use the original auto clustering algorithm.
-                          Otherwise, it will use the newer silhouette-based scheme.
-                starting_beat_cache: optional 2D numpy array of [beat_time, bar_position]
-                          rows. If provided (and non-empty), madmom is skipped.
-                starting_beat_cache_untrimmed: if True, starting_beat_cache times are
+        starting_beat_cache: optional precomputed downbeats array of shape (n, 2)
+                          containing finite, nonnegative times in nondecreasing order.
+                          None means no cache.
+        starting_beat_cache_untrimmed: if True, starting_beat_cache times are
                           relative to the untrimmed file and are shifted after trim.
+        max_duration_seconds: optional ceiling on the full source duration; longer
+                          input raises AnalysisInputError before feature extraction.
         """
         self.__progress_callback = progress_callback
         self.__filename = filename
         self.__start_beat = start_beat
         self.clusters = clusters
         self._extra_diag = ""
-        self._use_v1 = use_v1
-        self._starting_beat_cache = starting_beat_cache
+        self._starting_beat_cache = self._validate_beat_cache(starting_beat_cache)
         self._starting_beat_cache_untrimmed = starting_beat_cache_untrimmed
+        self._max_duration_seconds = max_duration_seconds
 
-        if do_async == True:
+        if do_async:
             self.play_ready = threading.Event()
             self.__thread = threading.Thread(target=self.__process_audio)
             self.__thread.start()
@@ -192,37 +487,24 @@ class InfiniteJukebox(object):
             self.play_ready = None
             self.__process_audio()
 
-    def symmetrize_matrix(self, Rf):
-        """
-        Symmetrizes a square matrix Rf by averaging its off-diagonal elements.
-
-        Args:
-            Rf (numpy.ndarray): The input square matrix.
-
-        Returns:
-            numpy.ndarray: A symmetric version of the input matrix.
-        """
-        # Get the dimensions of the input matrix
-        n_rows, n_cols = Rf.shape
-
-        # Ensure the matrix is square
-        if n_rows != n_cols:
-            raise ValueError("Input matrix must be square for symmetrization.")
-
-        # Create a new array to store the symmetric matrix
-        Rf_symmetric = np.zeros_like(Rf, dtype=Rf.dtype)
-
-        # Iterate through the upper triangle of the matrix (including the diagonal)
-        for i in range(n_rows):
-            for j in range(i, n_cols):
-                # Calculate the average of Rf[i, j] and Rf[j, i]
-                average_value = (Rf[i, j] + Rf[j, i]) / 2
-
-                # Set both Rf_symmetric[i, j] and Rf_symmetric[j, i] to the average
-                Rf_symmetric[i, j] = average_value
-                Rf_symmetric[j, i] = average_value
-
-        return Rf_symmetric
+    @staticmethod
+    def _validate_beat_cache(cache):
+        if cache is None:
+            return None
+        arr = np.asarray(cache, dtype=float)
+        if arr.size == 0:
+            return None
+        if arr.ndim != 2 or arr.shape[1] != 2 or arr.shape[0] == 0:
+            raise ValueError("starting_beat_cache must have shape (n, 2)")
+        if not np.isfinite(arr).all():
+            raise ValueError("starting_beat_cache must be finite")
+        if np.any(arr[:, 0] < 0):
+            raise ValueError("starting_beat_cache times must be nonnegative")
+        if np.any(np.diff(arr[:, 0]) < 0):
+            raise ValueError(
+                "starting_beat_cache times must be sorted nondecreasing"
+            )
+        return arr
 
     def __process_audio(self):
 
@@ -234,47 +516,52 @@ class InfiniteJukebox(object):
         This code has been adapted from the sample created by Brian McFee at
         https://librosa.github.io/librosa_gallery/auto_examples/plot_segmentation.html#sphx-glr-auto-examples-plot-segmentation-py
         and is based on his 2014 paper published at http://bmcfee.github.io/papers/ismir2014_spectral.pdf
-
-        I have made some performance improvements, but the basic parts remain (mostly) unchanged
         """
 
-        self.__report_progress( .1, "loading file and extracting raw audio")
+        self.__report_progress(.1, "loading file and extracting raw audio")
 
-        #
-        # load the file as stereo with a sample rate of 44,100 Hz to match MADOM expectations
-        # also trim the silences from each end
-        #
-        y, sr = librosa.load(self.__filename, mono=False, sr=44100)
-        y, trim_index = librosa.effects.trim(y)
-
-        self.duration = librosa.get_duration(y=y,sr=sr)
-        self.raw_audio = (y * np.iinfo(np.int16).max).astype(np.int16).T.copy(order='C')
+        y, sr = _load_audio(self.__filename)
+        y = np.asarray(y)
+        if y.size == 0:
+            raise AnalysisInputError("audio is empty")
         self.sample_rate = sr
+        self.source_duration = float(librosa.get_duration(y=y, sr=sr))
 
-        # after the raw audio bytes are saved, convert the samples to mono
-        # because the beat detection algorithm in librosa requires it.
+        y, trim_index = librosa.effects.trim(y)
+        if y.size == 0 or y.shape[-1] < MIN_ANALYSIS_SAMPLES:
+            raise AnalysisInputError("audio is too short to analyze")
+        if float(np.max(np.abs(y))) <= _SILENCE_PEAK:
+            raise AnalysisInputError("audio is silent")
 
+        self.trim_offset_seconds = float(trim_index[0]) / float(sr)
+        self.trimmed_duration = float(librosa.get_duration(y=y, sr=sr))
+        self.duration = self.trimmed_duration
+
+        if (
+            self._max_duration_seconds is not None
+            and self.source_duration > self._max_duration_seconds
+        ):
+            raise AnalysisInputError(
+                f"song is {self.source_duration:.0f}s long, over the "
+                f"{self._max_duration_seconds}s (10 minute) limit"
+            )
+
+        # After the trimmed duration/offset are recorded, convert to mono
+        # for beat tracking and feature extraction.
         y = librosa.core.to_mono(y)
 
-        self.__report_progress( .2, "computing pitch data..." )
-
-        # Compute the constant-q chromagram for the samples.
+        self.__report_progress(.2, "computing pitch data...")
 
         BINS_PER_OCTAVE = 12 * 3
         N_OCTAVES = 7
 
-        cqt = librosa.cqt(y=y, sr=sr, bins_per_octave=BINS_PER_OCTAVE, n_bins=N_OCTAVES * BINS_PER_OCTAVE)
-        C = librosa.amplitude_to_db( np.abs(cqt), ref=np.max)
-
-        ##########################################################
-        # To reduce dimensionality, we'll beat-synchronous the CQT
-
-        # tempo, btz = librosa.beat.beat_track(y=y, sr=sr, trim=False)
-
-        ### START MADMOM: Use MADMOM for beat detection instead of librosa
-
-        # if we didn't pass in a beat cache then we'll need to do downbeat
-        # detection via madmom
+        cqt = librosa.cqt(
+            y=y,
+            sr=sr,
+            bins_per_octave=BINS_PER_OCTAVE,
+            n_bins=N_OCTAVES * BINS_PER_OCTAVE,
+        )
+        C = librosa.amplitude_to_db(np.abs(cqt), ref=np.max)
 
         downbeats = None
         cache = self._starting_beat_cache
@@ -295,464 +582,167 @@ class InfiniteJukebox(object):
                 self.__report_progress(.3, "Using cached beat grid for this file...")
 
         if downbeats is None:
-            self.__report_progress( .3, "Running a high precision beat finding algorithm. This could take up to 2 minutes..." )
-
-            proc = madmom.features.DBNDownBeatTrackingProcessor(beats_per_bar=[3, 4], fps=100)
+            self.__report_progress(
+                .3,
+                "Running a high precision beat finding algorithm. "
+                "This could take up to 2 minutes...",
+            )
+            proc = madmom.features.DBNDownBeatTrackingProcessor(
+                beats_per_bar=[3, 4], fps=100
+            )
             act = madmom.features.RNNDownBeatProcessor()(y)
             downbeats = proc(act)
 
-            # write downbeat cache
-            beats_cache_filename = self.__filename + '.npy'
-            try:
-                np.save(beats_cache_filename, downbeats)
-            except Exception as e:
-                print(f"Warning: Failed to write downbeat cache to {beats_cache_filename}. Error: {e}")
+        try:
+            downbeats = np.asarray(downbeats, dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise AnalysisInputError("beat tracking found no beats") from exc
+        if (
+            downbeats.ndim != 2
+            or downbeats.shape[1] != 2
+            or downbeats.shape[0] == 0
+            or not np.isfinite(downbeats).all()
+        ):
+            raise AnalysisInputError("beat tracking found no beats")
 
-        btz = librosa.time_to_frames(downbeats[:,0], sr=sr)
+        btz = librosa.time_to_frames(downbeats[:, 0], sr=sr).astype(int)
+        boundaries = np.unique(
+            np.clip(
+                np.concatenate(([0], btz, [C.shape[1]])),
+                0,
+                C.shape[1],
+            )
+        )
+        if boundaries.size < 3:
+            raise AnalysisInputError("audio has too few beats to analyze")
+        B = boundaries.size - 1
 
-        ### END MADMOM
+        starts = librosa.frames_to_time(boundaries[:-1], sr=sr)
+        durations = np.diff(librosa.frames_to_time(boundaries, sr=sr))
+        durations[-1] = self.trimmed_duration - starts[-1]
+        if (
+            not np.isfinite(starts).all()
+            or not np.isfinite(durations).all()
+            or not np.all(np.diff(starts) > 0)
+            or not np.all(starts < self.trimmed_duration)
+            or not np.all(durations > 0)
+        ):
+            raise AnalysisInputError("audio has too few beats to analyze")
 
-        # tempo, btz = librosa.beat.beat_track(y=y, sr=sr)
-        Csync = librosa.util.sync(C, btz, aggregate=np.median)
+        tempo_raw = librosa.feature.tempo(y=y, sr=sr)
+        try:
+            tempo_candidate = float(np.asarray(tempo_raw).reshape(-1)[0])
+        except (IndexError, TypeError, ValueError):
+            tempo_candidate = 0.0
+        self.tempo = (
+            tempo_candidate
+            if np.isfinite(tempo_candidate) and tempo_candidate > 0
+            else 0.0
+        )
 
-        # self.tempo = tempo[0]
-        self.tempo = librosa.feature.tempo(y=y, sr=sr)[0]
+        self.__report_progress(.4, "building recurrence matrix...")
 
-        # For alignment purposes, we'll need the timing of the beats
-        # we fix_frames to include non-beat frames 0 and C.shape[1] (final frame)
-        beat_times = librosa.frames_to_time(librosa.util.fix_frames(btz,
-                                                                    x_min=0,
-                                                                    x_max=C.shape[1]),
-                                            sr=sr)
-
-        self.__report_progress( .4, "building recurrence matrix..." )
-        #####################################################################
-        # Let's build a weighted recurrence matrix using beat-synchronous CQT
-        # (Equation 1)
-        # width=3 prevents links within the same bar
-        # mode='affinity' here implements S_rep (after Eq. 8)
-        R = librosa.segment.recurrence_matrix(Csync, width=3, mode='affinity',
-                                              sym=True)
-
-        # Enhance diagonals with a median filter (Equation 2)
-        df = librosa.segment.timelag_filter(scipy.ndimage.median_filter)
-        R_smoothed = df(R, size=(1, 7))
-
-        # ensure real eigenvectors from Laplacian by forcing Rf back into symmetry
-        Rf = self.symmetrize_matrix(R_smoothed)
-
-        ###################################################################
-        # Now let's build the sequence matrix (S_loc) using mfcc-similarity
-        #
-        #   :math:`R_\text{path}[i, i\pm 1] = \exp(-\|C_i - C_{i\pm 1}\|^2 / \sigma^2)`
-        #
-        # Here, we take :math:`\sigma` to be the median distance between successive beats.
-        #
+        Csync = librosa.util.sync(
+            C, boundaries, aggregate=np.median, pad=False
+        )
         mfcc = librosa.feature.mfcc(y=y, sr=sr)
-        Msync = librosa.util.sync(mfcc, btz)
+        Msync = librosa.util.sync(mfcc, boundaries, pad=False)
 
-        path_distance = np.sum(np.diff(Msync, axis=1)**2, axis=0)
-        sigma = np.median(path_distance)
-        path_sim = np.exp(-path_distance / sigma)
-
-        R_path = np.diag(path_sim, k=1) + np.diag(path_sim, k=-1)
-
-
-        ##########################################################
-        # And compute the balanced combination (Equations 6, 7, 9)
-
-        deg_path = np.sum(R_path, axis=1)
-        deg_rec = np.sum(Rf, axis=1)
-
-        mu = deg_path.dot(deg_path + deg_rec) / np.sum((deg_path + deg_rec)**2)
-
-        A = mu * Rf + (1 - mu) * R_path
-
-        print(f"Dimensions of combined matrix A: {A.shape}")
-
-        #####################################################
-        # Now let's compute the normalized Laplacian (Eq. 10)
-        L_orig = scipy.sparse.csgraph.laplacian(A, normed=True)
-        # make sure L is contiguous
-        L = np.ascontiguousarray(L_orig)
-
-        # ### HACK: ensure L is contiguous to avoid seg fault with eig()
-        # # Save matrix L to disk
-        # np.save('laplacian_matrix.npy', L_orig)
-        # # Load matrix L back from disk
-        # L = np.load('laplacian_matrix.npy')
-
-        # # Verify that the loaded matrix is the same as the original
-        # if np.array_equal(L, L_orig):
-        #     print("Matrix L successfully saved and loaded.")
-        # else:
-        #     print("Warning: Loaded matrix L does not match the original.")
-
-        # ### END Hack
-
-        print(f"Dimensions of matrix Laplacian: {L.shape}")
-
-        # to use eigh(), matrix should be symmetrix and hermitian
-        is_hermitian = np.allclose(L, L.T.conj())
-
-        # and its spectral decomposition
-        if is_hermitian:
-            print("Calc eigenvectors for Hermitian Laplacian")
-            _, evecs = scipy.linalg.eigh(L)
-        else:
-            raise ValueError("Matrix L is not Hermitian. Cannot compute eigenvectors using scipy.linalg.eigh.")
-            return
-
-        # We can clean this up further with a median filter.
-        # This can help smooth over small discontinuities
-        evecs = scipy.ndimage.median_filter(evecs, size=(9, 1))
-
-
-        # cumulative normalization is needed for symmetric normalize laplacian eigenvectors
-        Cnorm = np.cumsum(evecs**2, axis=1)**0.5
-
-        # If we want k clusters, use the first k normalized eigenvectors.
-        # Fun exercise: see how the segmentation changes as you vary k
-
-        self.__report_progress( .5, "clustering..." )
-
-        # if a value for clusters wasn't passed in, then we need to auto-cluster
-
-        if self.clusters == 0:
-
-            # if we've been asked to use the original auto clustering alogrithm, otherwise
-            # use the new and improved one that accounts for silhouette scores.
-
-            if self._use_v1:
-                self.clusters, seg_ids = self.__compute_best_cluster(evecs, Cnorm)
-            else:
-                self.clusters, seg_ids = self.__compute_best_cluster_with_sil(evecs, Cnorm)
-
-        else: # otherwise, just use the cluster value passed in
-            k = self.clusters
-
-            self.__report_progress( .51, "using %d clusters" % self.clusters )
-
-            X = evecs[:, :k] / Cnorm[:, k-1:k]
-            seg_ids = sklearn.cluster.KMeans(n_clusters=k, max_iter=1000,
-                                             random_state=0, n_init=1000).fit_predict(X)
-
-        # Get the amplitudes and beat-align them
-        self.__report_progress( .6, "getting amplitudes" )
-
-        # newer versions of librosa have renamed the rmse function
-
-        if hasattr(librosa.feature,'rms'):
+        self.__report_progress(.6, "getting amplitudes")
+        if hasattr(librosa.feature, "rms"):
             amplitudes = librosa.feature.rms(y=y)
         else:
             amplitudes = librosa.feature.rmse(y=y)
+        ampSync = librosa.util.sync(amplitudes, boundaries, pad=False)
 
-        ampSync = librosa.util.sync(amplitudes, btz)
+        if (
+            Csync.shape[1] != B
+            or Msync.shape[1] != B
+            or ampSync.shape[1] != B
+        ):
+            raise AnalysisInputError("audio has too few beats to analyze")
 
-        # create a list of tuples that include the ordinal position, the start time of the beat,
-        # the cluster to which the beat belongs and the mean amplitude of the beat
+        self.__report_progress(.5, "clustering...")
+        self.clusters, seg_ids = _cluster_from_synced_features(
+            Csync, Msync, self.clusters, progress=self.__report_progress
+        )
 
-        zbeat_tuples = zip(range(0,len(btz)), beat_times, seg_ids, ampSync[0].tolist())
-        beat_tuples =tuple(zbeat_tuples)
-
+        # Build beat dictionaries, aligned to the shared boundaries.
+        amp_values = ampSync[0].tolist()
         info = []
-
-        bytes_per_second = int(round(len(self.raw_audio) / self.duration))
-
         last_cluster = -1
         current_segment = -1
         segment_beat = 0
-
-        for i in range(0, len(beat_tuples)):
-            final_beat = {}
-            final_beat['start'] = float(beat_tuples[i][1])
-            final_beat['cluster'] = int(beat_tuples[i][2])
-            final_beat['amplitude'] = float(beat_tuples[i][3])
-
-            if final_beat['cluster'] != last_cluster:
+        for i in range(B):
+            cluster = int(seg_ids[i])
+            if cluster != last_cluster:
                 current_segment += 1
                 segment_beat = 0
             else:
                 segment_beat += 1
+            last_cluster = cluster
+            info.append(
+                {
+                    "start": float(starts[i]),
+                    "duration": float(durations[i]),
+                    "cluster": cluster,
+                    "amplitude": float(amp_values[i]),
+                    "segment": current_segment,
+                    "is": segment_beat,
+                    "id": i,
+                    "quartile": 0,
+                }
+            )
 
-            final_beat['segment'] = current_segment
-            final_beat['is'] = segment_beat
+        start_beat = self.__start_beat
+        if (
+            isinstance(start_beat, bool)
+            or not isinstance(start_beat, (int, np.integer))
+            or start_beat < 0
+            or start_beat >= len(info)
+            or len(info) - start_beat < 2
+        ):
+            raise AnalysisInputError("audio has too few beats to analyze")
+        start_beat = int(start_beat)
 
-            last_cluster = final_beat['cluster']
+        self.__report_progress(.7, "truncating to fade point...")
 
-            if i == len(beat_tuples) - 1:
-                final_beat['duration'] = self.duration - final_beat['start']
-            else:
-                final_beat['duration'] = beat_tuples[i+1][1] - beat_tuples[i][1]
-
-            if ( (final_beat['start'] * bytes_per_second) % 2 > 1.5 ):
-                final_beat['start_index'] = int(math.ceil(final_beat['start'] * bytes_per_second))
-            else:
-                final_beat['start_index'] = int(final_beat['start'] * bytes_per_second)
-
-            final_beat['stop_index'] = int(math.ceil((final_beat['start'] + final_beat['duration']) * bytes_per_second))
-
-            # save pointers to the raw bytes for each beat with each beat.
-            final_beat['buffer'] = self.raw_audio[ final_beat['start_index'] : final_beat['stop_index'] ]
-
-            info.append(final_beat)
-
-        self.__report_progress( .7, "truncating to fade point..." )
-
-        # get the max amplitude of the beats
-        # max_amplitude = max([float(b['amplitude']) for b in info])
-        max_amplitude = sum([float(b['amplitude']) for b in info]) / len(info)
-
-        # assume that the fade point of the song is the last beat of the song that is >= 75% of
-        # the max amplitude.
-
+        max_amplitude = sum(float(b["amplitude"]) for b in info) / len(info)
         self.max_amplitude = max_amplitude
 
         fade = len(info) - 1
-
-        for b in reversed(info):
-            if b['amplitude'] >= (.75 * max_amplitude):
-                fade = info.index(b)
+        for i in range(len(info) - 1, -1, -1):
+            if info[i]["amplitude"] >= 0.75 * max_amplitude:
+                fade = i
                 break
+        if fade < start_beat + 1:
+            fade = min(len(info) - 1, start_beat + 1)
 
-        # truncate the beats to [start:fade + 1]
-        beats = info[self.__start_beat:fade + 1]
+        beats = info[start_beat:fade + 1]
 
-        loop_bounds_begin = self.__start_beat
+        self.__report_progress(.8, "computing final beat array...")
 
-        self.__report_progress( .8, "computing final beat array..." )
-
-        # assign final beat ids
-        for beat in beats:
-            beat['id'] = beats.index(beat)
-            beat['quartile'] = beat['id'] // (len(beats) / 4.0)
-
-        # compute a coherent 'next' beat to play. This is always just the next ordinal beat
-        # unless we're at the end of the song. Then it gets a little trickier.
-
-        for beat in beats:
-            if beat == beats[-1]:
-
-                # if we're at the last beat, then we want to find a reasonable 'next' beat to play. It should (a) share the
-                # same cluster, (b) be in a logical place in its measure, (c) be after the computed loop_bounds_begin, and
-                # is in the first half of the song. If we can't find such an animal, then just return the beat
-                # at loop_bounds_begin
-
-                beat['next'] = next( (b['id'] for b in beats if b['cluster'] == beat['cluster'] and
-                                      b['id'] % 4 == (beat['id'] + 1) % 4 and
-                                      b['id'] <= (.5 * len(beats)) and
-                                      b['id'] >= loop_bounds_begin), loop_bounds_begin )
+        last_cluster = None
+        current_segment = -1
+        segment_beat = 0
+        for new_id, beat in enumerate(beats):
+            cluster = beat["cluster"]
+            if cluster != last_cluster:
+                current_segment += 1
+                segment_beat = 0
             else:
-                beat['next'] = beat['id'] + 1
+                segment_beat += 1
+            last_cluster = cluster
+            beat["segment"] = current_segment
+            beat["is"] = segment_beat
+            beat["id"] = new_id
+            beat["quartile"] = min(3, (new_id * 4) // len(beats))
 
-            # find all the beats that (a) are in the same cluster as the NEXT oridnal beat, (b) are of the same
-            # cluster position as the next ordinal beat, (c) are in the same place in the measure as the NEXT beat,
-            # (d) but AREN'T the next beat, and (e) AREN'T in the same cluster as the current beat.
-            #
-            # THAT collection of beats contains our jump candidates
-
-            jump_candidates = [bx['id'] for bx in beats[loop_bounds_begin:] if
-                               (bx['cluster'] == beats[beat['next']]['cluster']) and
-                               (bx['is'] == beats[beat['next']]['is']) and
-                               (bx['id'] % 4 == beats[beat['next']]['id'] % 4) and
-                               (bx['segment'] != beat['segment']) and
-                               (bx['id'] != beat['next'])]
-
-            if jump_candidates:
-                beat['jump_candidates'] = jump_candidates
-            else:
-                beat['jump_candidates'] = []
-
-        # save off the segment count
-
-        self.segments = max([b['segment'] for b in beats]) + 1
-
-        # we don't want to ever play past the point where it's impossible to loop,
-        # so let's find the latest point in the song where there are still jump
-        # candidates and make sure that we can't play past it.
-
-        last_chance = len(beats) - 1
-
-        for b in reversed(beats):
-            if len(b['jump_candidates']) > 0:
-                last_chance = beats.index(b)
-                break
-
-        # if we play our way to the last beat that has jump candidates, then just skip
-        # to the earliest jump candidate rather than enter a section from which no
-        # jumping is possible.
-
-        beats[last_chance]['next'] = min(beats[last_chance]['jump_candidates'])
-
-        # store the beats that start after the last jumpable point. That's
-        # the outro to the song. We can use these
-        # beasts to create a sane ending for a fixed-length remix
-
-        outro_start = last_chance + 1 + self.__start_beat
-
-        if outro_start >= len(info):
-            self.outro = []
-        else:
-            self.outro = info[outro_start:]
-
-        #
-        # This section of the code computes the play_vector -- a 1024*1024 beat length
-        # remix of the current song.
-        #
-
-        random.seed()
-
-        # how long should our longest contiguous playback blocks be? One way to
-        # consider it is that higher bpm songs need longer blocks because
-        # each beat takes less time. A simple way to estimate a good value
-        # is to scale it by it's distance from 120bpm -- the canonical bpm
-        # for popular music. Find that value and round down to the nearest
-        # multiple of 4. (There almost always are 4 beats per measure in Western music).
-
-        max_sequence_len = int(round((self.tempo / 120.0) * 48.0))
-        max_sequence_len = max_sequence_len - (max_sequence_len % 4)
-
-        min_sequence = max(random.randrange(16, max_sequence_len, 4), loop_bounds_begin)
-
-        current_sequence = 0
-        beat = beats[0]
-
-        self.__report_progress( .9, "creating play vector" )
-
-        play_vector = []
-
-        play_vector.append( {'beat':0, 'seq_len':min_sequence, 'seq_pos':current_sequence} )
-
-        # we want to keep a list of recently played segments so we don't accidentally wind up in a local loop
-        #
-        # the number of segments in a song will vary so we want to set the number of recents to keep
-        # at 25% of the total number of segments. Eg: if there are 34 segments, then the depth will
-        # be set at round(8.5) == 9.
-        #
-        # On the off chance that the (# of segments) *.25 < 1 we set a floor queue depth of 1
-
-        recent_depth = int(round(self.segments * .25))
-        recent_depth = max( recent_depth, 1 )
-
-        recent = collections.deque(maxlen=recent_depth)
-
-        # keep track of the time since the last successful jump. If we go more than
-        # 10% of the song length since our last jump, then we will prioritize an
-        # immediate jump to a not recently played segment. Otherwise playback will
-        # be boring for the listener. This also has the advantage of busting out of
-        # local loops.
-
-        max_beats_between_jumps = int(round(len(beats) * .1))
-        beats_since_jump = 0
-        failed_jumps = 0
-
-        for i in range(0, 1024 * 1024):
-
-            if beat['segment'] not in recent:
-                recent.append(beat['segment'])
-
-            current_sequence += 1
-
-            # it's time to attempt a jump if we've played all the beats we wanted in the
-            # current sequence. Also, if we've gone more than 10% of the length of the song
-            # without jumping we need to immediately prioritze jumping to a non-recent segment.
-
-            will_jump = (current_sequence == min_sequence) or (beats_since_jump >= max_beats_between_jumps)
-
-            # since it's time to jump, let's find the most musically pleasing place
-            # to go
-
-            if ( will_jump ):
-
-                # find the jump candidates that haven't been recently played
-                non_recent_candidates = [c for c in beat['jump_candidates'] if beats[c]['segment'] not in recent]
-
-                # if there aren't any good jump candidates, then we need to fall back
-                # to another selection scheme.
-
-                if len(non_recent_candidates) == 0:
-
-                    beats_since_jump += 1
-                    failed_jumps += 1
-
-                    # suppose we've been trying to jump but couldn't find a good non-recent candidate. If
-                    # the length of time we've been trying (and failing) is >= 10% of the song length
-                    # then it's time to relax our criteria. Let's find the jump candidate that's furthest
-                    # from the current beat (irrespective if it's been played recently) and go there. Ideally
-                    # we'd like to jump to a beat that is not in the same quartile of the song as the currently
-                    # playing section. That way we maximize our chances of avoiding a long local loop -- such as
-                    # might be found in the section preceeding the outro of a song.
-
-                    non_quartile_candidates = [c for c in beat['jump_candidates'] if beats[c]['quartile'] != beat['quartile']]
-
-                    if (failed_jumps >= (.1 * len(beats))) and (len(non_quartile_candidates) > 0):
-
-                        furthest_distance = max([abs(beat['id'] - c) for c in non_quartile_candidates])
-
-                        jump_to = next(c for c in non_quartile_candidates
-                                       if abs(beat['id'] - c) == furthest_distance)
-
-                        beat = beats[jump_to]
-                        beats_since_jump = 0
-                        failed_jumps = 0
-
-                    # uh oh! That fallback hasn't worked for yet ANOTHER 10%
-                    # of the song length. Something is seriously broken. Time
-                    # to punt and just start again from the first beat.
-
-                    elif failed_jumps >= (.2 * len(beats)):
-                        beats_since_jump = 0
-                        failed_jumps = 0
-                        beat = beats[loop_bounds_begin]
-
-                    # asuuming we're not in one of the failure modes but haven't found a good
-                    # candidate that hasn't been recently played, just play the next beat in the
-                    # sequence
-
-                    else:
-                        beat = beats[beat['next']]
-
-                else:
-
-                    # if it's time to jump and we have at least one good non-recent
-                    # candidate, let's just pick randomly from the list and go there
-
-                    beats_since_jump = 0
-                    failed_jumps = 0
-                    beat = beats[ random.choice(non_recent_candidates) ]
-
-                # reset our sequence position counter and pick a new target length
-                # between 16 and max_sequence_len, making sure it's evenly divisible by
-                # 4 beats
-
-                current_sequence = 0
-                min_sequence = random.randrange(16, max_sequence_len, 4)
-
-                # if we're in the place where we want to jump but can't because
-                # we haven't found any good candidates, then set current_sequence equal to
-                # min_sequence. During playback this will show up as having 00 beats remaining
-                # until we next jump. That's the signal that we'll jump as soon as we possibly can.
-                #
-                # Code that reads play_vector and sees this value can choose to visualize this in some
-                # interesting way.
-
-                if beats_since_jump >= max_beats_between_jumps:
-                    current_sequence = min_sequence
-
-                # add an entry to the play_vector
-                play_vector.append({'beat':beat['id'], 'seq_len': min_sequence, 'seq_pos': current_sequence})
-            else:
-
-                # if we're not trying to jump then just add the next item to the play_vector
-                play_vector.append({'beat':beat['next'], 'seq_len': min_sequence, 'seq_pos': current_sequence})
-                beat = beats[beat['next']]
-                beats_since_jump += 1
-
-        # save off the beats array and play_vector. Signal
-        # the play_ready event (if it's been set)
-
+        loop_bounds_begin = 0
+        self.__report_progress(.9, "building jump candidates...")
+        beats = _build_jump_candidates(beats[loop_bounds_begin:])
+        self.segments = max(b["segment"] for b in beats) + 1
         self.beats = beats
-        self.play_vector = play_vector
 
         self.__report_progress(1.0, "finished processing")
 
@@ -765,19 +755,18 @@ class InfiniteJukebox(object):
             to mark progress.
         """
         if self.__progress_callback:
-            self.__progress_callback( pct_done, message )
+            self.__progress_callback(pct_done, message)
 
     def __compute_best_cluster_with_sil(self, evecs, Cnorm):
 
         ''' Attempts to compute optimum clustering
 
-            Uses the the silhouette score to pick the best number of clusters.
+            Uses the silhouette score to pick the best number of clusters.
             See: https://en.wikipedia.org/wiki/Silhouette_(clustering)
 
             PARAMETERS:
                 evecs: Eigen-vectors computed from the segmentation algorithm
-                Cnorm: Cumulative normalization of evecs. Easier to pass it in than
-                       compute it from scratch here.
+                Cnorm: Cumulative normalization of evecs.
 
             KEY DEFINITIONS:
 
@@ -786,255 +775,34 @@ class InfiniteJukebox(object):
                 Silhouette: A score given to a cluster that measures how well the cluster
                             members fit together. The value is from -1 to +1. Higher values
                             indicate higher quality.
-                   Orphans: Segments with only one beat. The presence of orphans is a potential
-                            sign of overfitting.
+                   Orphans: Segments with only one beat.
 
             SUMMARY:
 
-                There are lots of things that might indicate one cluster count is better than another.
-                High silhouette scores for the candidate clusters mean that the jumps will be higher
-                quality.
-
-                On the other hand, we could easily choose so many clusters that everyone has a great
-                silhouette score but none of the beats have other segments into which they can jump.
-                That will be a pretty boring result!
-
-                So, the cluster/segment ratio matters, too The higher the number, the more places (on average)
-                a beat can jump. However, if the beats aren't very similar (low silhouette scores) then
-                the jumps won't make any musical sense.
-
-                So, we can't just choose the cluster count with the highest average silhouette score or the
-                highest cluster/segment ratio.
-
-                Instead, we comput a simple fitness score of:
-                        cluster_count * ratio * average_silhouette
-
-                Finally, segments with only one beat are a potential (but not definite) sign of overfitting.
-                We call these one-beat segments 'orphans'. We want to keep an eye out for those and slightly
-                penalize any candidate cluster count that contains orphans.
-
-                If we find an orphan, we scale the fitness score by .8 (ie. penalize it 20%). That's
-                enough to push any candidate cluster count down the stack rank if orphans aren't
-                otherwise very common across most of the other cluster count choices.
-
+                Candidates are scored by
+                    silhouette_avg * min(segment_ratio, 4.0) * orphan_scaler
+                where orphan_scaler is 0.8 when the candidate contains a
+                one-beat segment, else 1.0. The candidate iteration runs in
+                descending k, so a higher k is preferred only as an exact-tie
+                preference (strict score comparison).
         '''
 
-        self._clusters_list = []
-
-        best_cluster_size = 0
-        best_labels = None
-        best_cluster_score = 0
-
-        # we need at least 3 clusters for any song and shouldn't need to calculate more than
-        # 48 clusters for even a really complicated peice of music.
-
-        for n_clusters in range(48, 2, -1):
-
-            self.__report_progress(.51, "Testing a cluster value of %d..." % n_clusters)
-
-            # compute a matrix of the Eigen-vectors / their normalized values
-            X = evecs[:, :n_clusters] / Cnorm[:, n_clusters-1:n_clusters]
-
-            # create the candidate clusters and fit them
-            clusterer = sklearn.cluster.KMeans(n_clusters=n_clusters, max_iter=300,
-                                               random_state=0, n_init=20)
-
-            cluster_labels = clusterer.fit_predict(X)
-
-            # get some key statistics, including how well each beat in the cluster resemble
-            # each other (the silhouette average), the ratio of segments to clusters, and the
-            # length of the smallest segment in this cluster configuration
-
-            silhouette_avg = sklearn.metrics.silhouette_score(X, cluster_labels)
-
-            ratio, min_segment_len = self.__segment_stats_from_labels(cluster_labels.tolist())
-
-            # We need to grade each cluster according to how likely it is to produce a good
-            # result. There are a few factors to look at.
-            #
-            # First, we can look at how similar the beats in each cluster (on average) are for
-            # this candidate cluster size. This is known as the silhouette score. It ranges
-            # from -1 (very bad) to 1 (very good).
-            #
-            # Another thing we can look at is the ratio of clusters to segments. Higher ratios
-            # are preferred because they afford each beat in a cluster the opportunity to jump
-            # around to meaningful places in the song.
-            #
-            # All other things being equal, we prefer a higher cluster count to a lower one
-            # because it will tend to make the jumps more selective -- and therefore higher
-            # quality.
-            #
-            # Lastly, if we see that we have segments equal to just one beat, that might be
-            # a sign of overfitting. We call these one beat segments 'orphans'. Some songs,
-            # however, will have orphans no matter what cluster count you use. So, we don't
-            # want to throw out a cluster count just because it has orphans. Instead, we
-            # just de-rate its fitness score. If most of the cluster candidates have orphans
-            # then this won't matter in the overall scheme because everyone will be de-rated
-            # by the same scaler.
-            #
-            # Putting this all together, we muliply the cluster count * the average
-            # silhouette score for the clusters in this candidate * the ratio of clusters to
-            # segments. Then we scale (or de-rate) the fitness score by whether or not is has
-            # orphans in it.
-
-            orphan_scaler = .8 if min_segment_len == 1 else 1
-
-            cluster_score = n_clusters * silhouette_avg * ratio * orphan_scaler
-            #cluster_score = ((n_clusters/48.0) * silhouette_avg * (ratio/10.0)) * orphan_scaler
-
-            # if this cluster count has a score that's better than the best score so far, store
-            # it for later.
-
-            if cluster_score >= best_cluster_score:
-                best_cluster_score = cluster_score
-                best_cluster_size = n_clusters
-                best_labels = cluster_labels
-
-        # return the best results
-        return (best_cluster_size, best_labels)
-
-    @staticmethod
-    def __segment_count_from_labels(labels):
-
-        ''' Computes the number of unique segments from a set of ordered labels. Segements are
-            contiguous beats that belong to the same cluster. '''
-
-        segment_count = 0
-        previous_label = -1
-
-        for label in labels:
-            if label != previous_label:
-                previous_label = label
-                segment_count += 1
-
-        return segment_count
+        return _select_best_clusters(evecs, Cnorm, progress=self.__report_progress)
 
     def __segment_stats_from_labels(self, labels):
         ''' Computes the segment/cluster ratio and min segment size value given an array
             of labels. '''
-
-        segment_count = 0.0
-        segment_length = 0
-        clusters = max(labels) + 1
-
-        previous_label = -1
-
-        segment_lengths = []
-
-        for label in labels:
-            if label != previous_label:
-                previous_label = label
-                segment_count += 1.0
-
-                if segment_length > 0:
-                    segment_lengths.append(segment_length)
-
-                segment_length = 1
-            else:
-                segment_length +=1
-
-        # self.__report_progress( .52, "clusters: %d,  ratio: %f,  min_seg: %d" % (clusters, segment_count/len(labels), segment_length) )
-
-        return float(segment_count) / float(clusters), min(segment_lengths)
-
-    def __compute_best_cluster(self, evecs, Cnorm):
-
-        ''' Attempts to compute optimum clustering from a set of simplified
-            hueristics. This method has been deprecated in favor of code above that takes into
-            account the average silhouette score of each cluster. You can force the code to use
-            this method by passing in use_v1=True in the constructor.
-
-            PARAMETERS:
-                evecs: Eigen-vectors computed from the segmentation algorithm
-                Cnorm: Cumulative normalization of evecs. Easier to pass it in than
-                       compute it from scratch here.
-
-            KEY DEFINITIONS:
-
-                Clusters: buckets of musical similarity
-                Segments: contiguous blocks of beats belonging to the same cluster
-                 Orphans: clusters that only belong to one segment
-                    Stub: a cluster with less than N beats. Stubs are a sign of
-                          overfitting
-
-            SUMMARY:
-
-                Group the beats in [8..64] clusters. They key metric is the segment:cluster ratio.
-                This value gives the avg number of different segments to which a cluster
-                might belong. The higher the value, the more diverse the playback because
-                the track can jump more freely. There is a balance, however, between this
-                ratio and the number of clusters. In general, we want to find the highest
-                numeric cluster that has a ratio of segments:clusters nearest 4.
-                That ratio produces the most musically pleasing results.
-
-                Basically, we're looking for the highest possible cluster # that doesn't
-                obviously overfit.
-
-                Someday I'll implement a proper RMSE algorithm...
-        '''
-
-        self._clusters_list = []
-
-        # We compute the clusters between 4 and 64. Owing to the inherent
-        # symmetry of Western popular music (including Jazz and Classical), the most
-        # pleasing musical results will often, though not always, come from even cluster values.
-
-        for ki in range(4,64, 2):
-
-            # compute a matrix of the Eigen-vectors / their normalized values
-            X = evecs[:, :ki] / Cnorm[:, ki-1:ki]
-
-            # cluster with candidate ki
-            labels = sklearn.cluster.KMeans(n_clusters=ki, max_iter=1000,
-                                            random_state=0, n_init=20).fit_predict(X)
-
-            entry = {'clusters':ki, 'labels':labels}
-
-            # create an array of dictionary entries containing (a) the cluster label,
-            # (b) the number of total beats that belong to that cluster, and
-            # (c) the number of segments in which that cluster appears.
-
-            lst = []
-
-            for i in range(0,ki):
-                lst.append( {'label':i, 'beats':0, 'segs':0} )
-
-            last_label = -1
-
-            for l in labels:
-
-                if l != last_label:
-                    lst[l]['segs'] += 1
-                    last_label = l
-
-                lst[l]['beats'] += 1
-
-            entry['cluster_map'] = lst
-
-            # get the average number of segments to which a cluster belongs
-            entry['seg_ratio'] = np.mean([l['segs'] for l in entry['cluster_map']])
-
-            self._clusters_list.append(entry)
-
-        # get the max cluster with the segments/cluster ratio nearest to 4. That
-        # will produce the most musically pleasing effect
-
-        max_seg_ratio = max( [cl['seg_ratio'] for cl in self._clusters_list] )
-        max_seg_ratio = min( max_seg_ratio, 4 )
-
-        final_cluster_size = max(cl['clusters'] for cl in self._clusters_list if cl['seg_ratio'] >= max_seg_ratio)
-
-        # compute a very high fidelity set of clusters using our selected cluster size.
-        X = evecs[:, :final_cluster_size] / Cnorm[:, final_cluster_size-1:final_cluster_size]
-        labels = sklearn.cluster.KMeans(n_clusters=final_cluster_size, max_iter=1000,
-                                        random_state=0, n_init=1000).fit_predict(X)
-
-        # labels = next(c['labels'] for c in self._clusters_list if c['clusters'] == final_cluster_size)
-
-        # return a tuple of (winning cluster size, [array of cluster labels for the beats])
-        return (final_cluster_size, labels)
+        return _segment_stats_from_labels(labels)
 
     def __add_log(self, line):
         """Convenience method to add debug logging info for later"""
 
         self._extra_diag += line + "\n"
+
+    # Module-level pure helpers are also exposed on the class for callers
+    # that tests/pattern-match the historical instance-method style.
+    _smooth_affinity = staticmethod(_smooth_affinity)
+    _normalized_laplacian = staticmethod(_normalized_laplacian)
+    _normalize_embedding = staticmethod(_normalize_embedding)
+    _segment_stats_from_labels = staticmethod(_segment_stats_from_labels)
+    _build_jump_candidates = staticmethod(_build_jump_candidates)

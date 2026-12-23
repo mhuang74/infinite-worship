@@ -5,6 +5,6 @@ proper installable package (see docs/adr/0003-repo-layout-and-teardown.md),
 replacing the sys.path hack application/backend/app.py used to import it.
 """
 
-from jukebox.remixatron import InfiniteJukebox
+from jukebox.remixatron import AnalysisInputError, InfiniteJukebox
 
-__all__ = ["InfiniteJukebox"]
+__all__ = ["AnalysisInputError", "InfiniteJukebox"]
