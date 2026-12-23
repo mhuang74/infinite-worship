@@ -116,16 +116,21 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       # Phase 2 — build and push the worker image. The ECR repo now exists.
-      - name: Build worker image
+      # Lambda only accepts Docker schema 2 manifests: Docker 29's builder
+      # otherwise emits an OCI index with a provenance attestation, which
+      # UpdateFunctionCode rejects ("media type ... is not supported").
+      - name: Build and push worker image
         # Name matches ops/infra/worker.tf's aws_ecr_repository.worker
         # (${var.resource_prefix}-worker, prefix default infinite-worship).
         run: |
           IMAGE_URI="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/infinite-worship-worker:${{ github.sha }}"
           echo "IMAGE_URI=$IMAGE_URI" >> "$GITHUB_ENV"
-          docker build -t "$IMAGE_URI" delivery/worker/
-
-      - name: Push worker image
-        run: docker push "$IMAGE_URI"
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --output "type=image,name=$IMAGE_URI,oci-mediatypes=false,push=true" \
+            delivery/worker/
 
       # Phase 3 — point the Lambda at the new image, then re-apply Terraform
       # so aws_lambda_function.worker.image_uri records the pushed tag
