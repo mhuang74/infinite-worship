@@ -9,8 +9,10 @@ Consumes SQS messages enqueued by the BFF finalize step
 2. HeadObject the audio in R2 BEFORE downloading (presigned PUTs cannot
    enforce size or content-type — R2 has no POST policies; ADR-0001).
    Rejects: wrong content type, or duration over MAX_SONG_SECONDS (10 min).
-3. Download to /tmp, run jukebox.InfiniteJukebox (beat caches redirect to
-   /tmp — the image root filesystem is read-only-sized, not /tmp).
+3. Download to /tmp, run jukebox.InfiniteJukebox. When a validated
+   hash-keyed SOW beat grid exists at `beat-grids/<content_hash>.json`,
+   reuse it; otherwise fall back to madmom. Beat caches redirect to /tmp —
+   the image root filesystem is read-only-sized, not /tmp.
 4. Serialize the Analysis as JSON (the legacy gzipped-pickle format is dead,
    ADR-0001) and PUT it to `analysis/<content_hash>.json` — hash-keyed, so
    identical audio from any source (upload or import) shares one Analysis
@@ -38,6 +40,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import shutil
 import tempfile
@@ -118,6 +121,92 @@ def _content_hash_from_song_id(song_id: str) -> str:
     if len(sha) != 64 or not all(c in "0123456789abcdef" for c in sha):
         raise AnalysisError(f"song_id {song_id!r} does not embed a 64-hex content hash")
     return sha
+
+
+BEAT_GRID_KEY_PREFIX = "beat-grids"
+
+
+def _validate_beat_grid(payload: Any, content_hash: str) -> list[list[float]] | None:
+    """Return validated [beat_time, bar_position] rows, or None to fall back.
+
+    The SOW grid is produced by madmom with the same parameters this worker
+    uses (schema v1, madmom fps=100, beats_per_bar=[3, 4]). Reject any other
+    shape so a malformed or mismatched grid never silently changes analysis.
+    """
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("schema_version") != 1 or payload.get("source") != "madmom":
+        return None
+    params = payload.get("madmom_params")
+    if not isinstance(params, dict):
+        return None
+    if params.get("beats_per_bar") != [3, 4] or params.get("fps") != 100:
+        return None
+    if payload.get("content_hash") != content_hash:
+        return None
+    beats = payload.get("beats")
+    if not isinstance(beats, list) or not beats:
+        return None
+
+    validated: list[list[float]] = []
+    previous_time: float | None = None
+    for row in beats:
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            return None
+        time_value, bar_value = row[0], row[1]
+        if (
+            isinstance(time_value, bool)
+            or not isinstance(time_value, (int, float))
+            or isinstance(bar_value, bool)
+            or not isinstance(bar_value, (int, float))
+        ):
+            return None
+        beat_time = float(time_value)
+        bar_position = float(bar_value)
+        if (
+            not math.isfinite(beat_time)
+            or not math.isfinite(bar_position)
+            or beat_time < 0.0
+            or (previous_time is not None and beat_time <= previous_time)
+        ):
+            return None
+        previous_time = beat_time
+        validated.append([beat_time, bar_position])
+    return validated
+
+
+def _load_cached_beat_grid(r2, content_hash: str) -> list[list[float]] | None:
+    """Fetch and validate IW R2's optional hash-keyed beat grid.
+
+    Missing, unreadable, or invalid optional cache artifacts degrade to the
+    madmom fallback; they never fail analysis.
+    """
+    key = f"{BEAT_GRID_KEY_PREFIX}/{content_hash}.json"
+    try:
+        response = r2.get_object(Bucket=R2_BUCKET, Key=key)
+        body = response["Body"].read()
+    except Exception as exc:
+        code = None
+        response_meta = getattr(exc, "response", None)
+        if isinstance(response_meta, dict):
+            error_meta = response_meta.get("Error")
+            if isinstance(error_meta, dict):
+                code = error_meta.get("Code")
+        if code in ("NoSuchKey", "NotFound", "404"):
+            return None
+        LOGGER.warning("beat grid cache read failed for %s: %s", key, exc)
+        return None
+
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError) as exc:
+        LOGGER.warning("invalid beat grid JSON at %s: %s", key, exc)
+        return None
+
+    beats = _validate_beat_grid(payload, content_hash)
+    if beats is None:
+        LOGGER.warning("invalid or mismatched beat grid at %s; using madmom", key)
+    return beats
 
 
 def _mark_failed(conn, song_id: str, reason: str) -> None:
@@ -277,6 +366,21 @@ def _analyze(r2, conn, song_id: str, audio_key: str) -> None:
         )
     )
 
+    # Hash-keyed (Q14/#62): identical audio from any source shares one
+    # Analysis and one beat-grid cache artifact. Both song_id shapes embed
+    # the SHA-256 as the trailing 64-hex segment; derive it before analysis.
+    content_hash = _content_hash_from_song_id(song_id)
+    cached_beat_grid = _load_cached_beat_grid(r2, content_hash)
+    LOGGER.info(
+        json.dumps(
+            {
+                "event": "beat_grid_cache",
+                "song_id": song_id,
+                "hit": cached_beat_grid is not None,
+            }
+        )
+    )
+
     # ---- download to /tmp (Lambda scratch; ~10 min audio at typical bitrates
     # is well under 10 GB) ----
     with tempfile.TemporaryDirectory(dir="/tmp") as workdir:
@@ -292,13 +396,20 @@ def _analyze(r2, conn, song_id: str, audio_key: str) -> None:
         def _progress(pct: float, message: str) -> None:
             LOGGER.info("song %s: %.0f%% %s", song_id, pct * 100, message)
 
-        # starting_beat_cache=np.array([]) is the documented "no cache" value:
-        # the constructor calls .size on it unconditionally, so None breaks.
+        # starting_beat_cache=np.array([]) is the documented "no cache" value
+        # (the constructor calls .size on it unconditionally). A SOW grid is
+        # relative to the untrimmed file; jukebox shifts it after trimming.
+        starting_beat_cache = (
+            np.asarray(cached_beat_grid, dtype=float)
+            if cached_beat_grid is not None
+            else np.array([])
+        )
         jukebox = InfiniteJukebox(
             filename=local_path,
             progress_callback=_progress,
             do_async=False,
-            starting_beat_cache=np.array([]),
+            starting_beat_cache=starting_beat_cache,
+            starting_beat_cache_untrimmed=cached_beat_grid is not None,
         )
 
         if getattr(jukebox, "duration", None) is None:
@@ -326,11 +437,7 @@ def _analyze(r2, conn, song_id: str, audio_key: str) -> None:
         analysis = _to_analysis_json(jukebox, os.path.basename(audio_key))
 
     # Hash-keyed (Q14/#62): identical audio from any source shares one
-    # Analysis. Both song_id shapes embed the SHA-256 as the trailing
-    # 64-hex segment (`<b64(filename)>_<sha256hex>` uploads,
-    # `imp_<sha256hex>` imports), so the key derives from the id alone —
-    # the worker never needs the DB to resolve the hash.
-    content_hash = _content_hash_from_song_id(song_id)
+    # Analysis and one beat-grid cache artifact.
     analysis_key = f"analysis/{content_hash}.json"
     r2.put_object(
         Bucket=R2_BUCKET,

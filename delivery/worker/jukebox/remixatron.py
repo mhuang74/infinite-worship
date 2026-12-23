@@ -43,6 +43,27 @@ import numpy as np
 import sklearn.cluster
 import sklearn.metrics
 
+
+def _align_beat_cache(downbeats, trim_index, sample_rate):
+    """Shift cached [time, bar_position] rows from untrimmed to trimmed audio.
+
+    SOW beat grids are computed on the original file; InfiniteJukebox trims
+    leading/trailing silence before analysis. Remove the leading trim offset
+    and keep only beats inside the trimmed span.
+    """
+    beats = np.asarray(downbeats, dtype=float)
+    if beats.ndim != 2 or beats.shape[1] < 2 or beats.shape[0] == 0:
+        raise ValueError("cached beat grid must be a non-empty Nx2 array")
+    times = beats[:, 0] - float(trim_index[0]) / float(sample_rate)
+    trimmed_duration = float(trim_index[1] - trim_index[0]) / float(sample_rate)
+    keep = (times >= 0.0) & (times <= trimmed_duration)
+    if not np.any(keep):
+        raise ValueError("cached beat grid has no beats inside trimmed audio")
+    aligned = beats[keep].copy()
+    aligned[:, 0] = times[keep]
+    return aligned
+
+
 class InfiniteJukebox(object):
 
     """ Class to "infinitely" remix a song.
@@ -126,7 +147,8 @@ class InfiniteJukebox(object):
     """
 
     def __init__(self, filename, start_beat=1, clusters=0, progress_callback=None,
-                 do_async=False, use_v1=False, starting_beat_cache=None):
+                 do_async=False, use_v1=False, starting_beat_cache=None,
+                 starting_beat_cache_untrimmed=False):
 
         """ The constructor for the class. Also starts the processing thread.
 
@@ -148,6 +170,10 @@ class InfiniteJukebox(object):
                                       message: STRING with the progress message
                   use_v1: set to True if you want to use the original auto clustering algorithm.
                           Otherwise, it will use the newer silhouette-based scheme.
+                starting_beat_cache: optional 2D numpy array of [beat_time, bar_position]
+                          rows. If provided (and non-empty), madmom is skipped.
+                starting_beat_cache_untrimmed: if True, starting_beat_cache times are
+                          relative to the untrimmed file and are shifted after trim.
         """
         self.__progress_callback = progress_callback
         self.__filename = filename
@@ -156,6 +182,7 @@ class InfiniteJukebox(object):
         self._extra_diag = ""
         self._use_v1 = use_v1
         self._starting_beat_cache = starting_beat_cache
+        self._starting_beat_cache_untrimmed = starting_beat_cache_untrimmed
 
         if do_async == True:
             self.play_ready = threading.Event()
@@ -218,7 +245,7 @@ class InfiniteJukebox(object):
         # also trim the silences from each end
         #
         y, sr = librosa.load(self.__filename, mono=False, sr=44100)
-        y, _ = librosa.effects.trim(y)
+        y, trim_index = librosa.effects.trim(y)
 
         self.duration = librosa.get_duration(y=y,sr=sr)
         self.raw_audio = (y * np.iinfo(np.int16).max).astype(np.int16).T.copy(order='C')
@@ -249,12 +276,27 @@ class InfiniteJukebox(object):
         # if we didn't pass in a beat cache then we'll need to do downbeat
         # detection via madmom
 
-        downbeats = []
+        downbeats = None
+        cache = self._starting_beat_cache
+        if cache is not None and cache.size > 0:
+            if self._starting_beat_cache_untrimmed:
+                try:
+                    downbeats = _align_beat_cache(cache, trim_index, sr)
+                except ValueError as exc:
+                    self.__report_progress(
+                        .3,
+                        f"Cached beat grid unusable ({exc}); finding beats...",
+                    )
+            else:
+                # Already relative to the trimmed audio; expected to be a
+                # 2D numpy array of [beat_time_in_sec, bar_position].
+                downbeats = cache
+            if downbeats is not None:
+                self.__report_progress(.3, "Using cached beat grid for this file...")
 
-        if self._starting_beat_cache.size == 0:
-    
+        if downbeats is None:
             self.__report_progress( .3, "Running a high precision beat finding algorithm. This could take up to 2 minutes..." )
-    
+
             proc = madmom.features.DBNDownBeatTrackingProcessor(beats_per_bar=[3, 4], fps=100)
             act = madmom.features.RNNDownBeatProcessor()(y)
             downbeats = proc(act)
@@ -265,14 +307,6 @@ class InfiniteJukebox(object):
                 np.save(beats_cache_filename, downbeats)
             except Exception as e:
                 print(f"Warning: Failed to write downbeat cache to {beats_cache_filename}. Error: {e}")
-
-        else:
-            # the rest of this code expects downbeats to be a 2d numpy array of
-            # [beat_time_in_sec, bar_position]
-
-           self.__report_progress( .3, "Using local beat cache for this file..." )
-           downbeats = self._starting_beat_cache
-
 
         btz = librosa.time_to_frames(downbeats[:,0], sr=sr)
 

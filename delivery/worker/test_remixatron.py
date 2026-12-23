@@ -2,6 +2,7 @@ import unittest
 import numpy as np
 
 from jukebox import InfiniteJukebox
+from jukebox.remixatron import _align_beat_cache
 
 
 class TestMatrixSymmetrization(unittest.TestCase):
@@ -39,6 +40,28 @@ class TestMatrixSymmetrization(unittest.TestCase):
         non_square = np.array([[1, 2, 3], [4, 5, 6]], dtype=float)  # 2x3 matrix
         with self.assertRaises(ValueError):
             self.jukebox.symmetrize_matrix(non_square)
+
+
+class TestAlignBeatCache(unittest.TestCase):
+    def test_shifts_times_and_filters_to_trimmed_span(self):
+        cache = np.array(
+            [[0.1, 1.0], [0.5, 2.0], [1.0, 3.0], [2.0, 4.0]],
+            dtype=float,
+        )
+        # sr=10, trim samples [2, 12): start 0.2s, trimmed duration 1.0s.
+        aligned = _align_beat_cache(cache, np.array([2, 12]), 10)
+        np.testing.assert_allclose(aligned, [[0.3, 2.0], [0.8, 3.0]])
+
+    def test_rejects_grid_with_no_beats_inside_trimmed_audio(self):
+        cache = np.array([[0.0, 1.0]], dtype=float)
+        with self.assertRaises(ValueError):
+            _align_beat_cache(cache, np.array([100, 200]), 10)
+
+    def test_rejects_empty_or_non_2d_cache(self):
+        with self.assertRaises(ValueError):
+            _align_beat_cache(np.array([]), np.array([0, 10]), 10)
+        with self.assertRaises(ValueError):
+            _align_beat_cache(np.array([1.0, 2.0]), np.array([0, 10]), 10)
 
 
 if __name__ == '__main__':

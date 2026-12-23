@@ -10,6 +10,8 @@ Stdlib unittest + injected fakes only, per repo convention (no mocks beyond
 unittest.mock patching heavy IO/DSP seams).
 """
 
+import io
+import json
 import unittest
 import unittest.mock as mock
 
@@ -61,17 +63,27 @@ class _FakeConn:
         return False
 
 
+class _NoSuchKeyError(Exception):
+    response = {"Error": {"Code": "NoSuchKey"}}
+
+
 class _FakeR2:
     def __init__(self):
         self.put_objects = []
         self.deleted = []
         self.head_results = {}
         self.downloaded = []
+        self.get_objects = {}
 
     def head_object(self, Bucket, Key):
         return self.head_results.setdefault(
             Key, {"ContentType": "audio/mpeg", "ContentLength": 1024}
         )
+
+    def get_object(self, Bucket, Key):
+        if Key in self.get_objects:
+            return {"Body": io.BytesIO(self.get_objects[Key])}
+        raise _NoSuchKeyError()
 
     def download_file(self, Bucket, Key, Filename):
         self.downloaded.append(Key)
@@ -152,6 +164,71 @@ class TestAnalysisKeyIsHashKeyed(unittest.TestCase):
         update = [e for e in conn.cursor_obj.executed if "UPDATE songs" in e[0]][0]
         self.assertEqual(update[1][1], f"https://media.invalid/media/{song_id}")
         self.assertIn(f"media/{song_id}", update[1][1])
+
+
+class TestBeatGridCache(unittest.TestCase):
+    """_analyze reuses a validated hash-keyed beat grid, else falls back."""
+
+    def _payload(self, content_hash=_SHA):
+        return {
+            "schema_version": 1,
+            "source": "madmom",
+            "madmom_params": {"beats_per_bar": [3, 4], "fps": 100},
+            "content_hash": content_hash,
+            "beats": [[0.0, 1.0], [0.5, 2.0]],
+        }
+
+    def _run_analyze(self, grid_bytes, r2=None):
+        r2 = r2 if r2 is not None else _FakeR2()
+        if grid_bytes is not None:
+            r2.get_objects[f"beat-grids/{_SHA}.json"] = grid_bytes
+        conn = _FakeConn()
+        with mock.patch("jukebox.InfiniteJukebox", return_value=_FakeJukebox()) as ctor, \
+             mock.patch.object(handler, "_to_analysis_json", return_value={"beats": []}), \
+             mock.patch.object(handler, "MEDIA_BASE_URL", "https://media.invalid"):
+            handler._analyze(r2, conn, f"imp_{_SHA}", f"media/imp_{_SHA}")
+        return ctor.call_args.kwargs
+
+    def test_valid_cached_grid_is_passed_as_untrimmed_cache(self):
+        kwargs = self._run_analyze(json.dumps(self._payload()).encode())
+        self.assertTrue(kwargs["starting_beat_cache_untrimmed"])
+        self.assertEqual(kwargs["starting_beat_cache"].shape, (2, 2))
+        self.assertEqual(kwargs["starting_beat_cache"][1, 0], 0.5)
+
+    def test_missing_grid_falls_back_to_madmom_path(self):
+        kwargs = self._run_analyze(None)
+        self.assertFalse(kwargs["starting_beat_cache_untrimmed"])
+        self.assertEqual(kwargs["starting_beat_cache"].size, 0)
+
+    def test_invalid_grid_falls_back_to_madmom_path(self):
+        kwargs = self._run_analyze(
+            json.dumps(self._payload(content_hash="ab" * 32)).encode()
+        )
+        self.assertFalse(kwargs["starting_beat_cache_untrimmed"])
+        self.assertEqual(kwargs["starting_beat_cache"].size, 0)
+
+    def test_grid_read_error_falls_back_to_madmom_path(self):
+        r2 = _FakeR2()
+
+        def fail_get_object(Bucket, Key):
+            raise RuntimeError("R2 unavailable")
+
+        r2.get_object = fail_get_object
+        kwargs = self._run_analyze(None, r2=r2)
+        self.assertFalse(kwargs["starting_beat_cache_untrimmed"])
+        self.assertEqual(kwargs["starting_beat_cache"].size, 0)
+
+    def test_validate_rejects_bad_schema_and_unsorted_beats(self):
+        self.assertIsNotNone(handler._validate_beat_grid(self._payload(), _SHA))
+        bad_schema = self._payload()
+        bad_schema["schema_version"] = 2
+        self.assertIsNone(handler._validate_beat_grid(bad_schema, _SHA))
+        unsorted = self._payload()
+        unsorted["beats"] = [[1.0, 1.0], [1.0, 2.0]]
+        self.assertIsNone(handler._validate_beat_grid(unsorted, _SHA))
+        nonfinite = self._payload()
+        nonfinite["beats"] = [[float("nan"), 1.0]]
+        self.assertIsNone(handler._validate_beat_grid(nonfinite, _SHA))
 
 
 class TestConnectSeam(unittest.TestCase):
