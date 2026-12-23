@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jump Transition Smoothness — v1 vs v2 Clustering</title>
+<title>Jump Transition Smoothness — v1 vs v2 Fixed Clustering</title>
 <style>
 :root { color-scheme: light; }
 body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 1180px; margin: 0 auto; padding: 24px 18px 56px; line-height: 1.5; color: #172033; background: #fff; }
@@ -47,60 +47,67 @@ ul.method li { margin-bottom: 5px; }
 </style>
 </head>
 <body>
-<h1>Jump Transition Smoothness — v1 vs v2 Clustering</h1>
-<p class="meta">Generated 2026-12-23 · 12 ready Imported Songs · 6,211 v1 candidate edges vs 3,821 v2 candidate edges · acoustic metrics computed from the same source MP3s</p>
-
+<h1>Jump Transition Smoothness — v1 vs v2 Fixed Clustering</h1>
+<p class="meta">Generated 2026-12-23 · 12 ready Imported Songs · 6,211 v1 candidate edges vs 6,959 v2 fixed candidate edges · acoustic metrics computed from the same source MP3s · v1 legacy vs v2 fixed (post-14b3053)</p>
 <div class="callout">
 <h2 style="margin-top:0">Verdict</h2>
-<p><strong class="bad">v2 transitions are measurably harsher than v1.</strong> On eligible candidate edges weighted by the base remaining term, the equal-weight Transition Smoothness Index fell from <strong>87.4</strong> to <strong>82.1</strong> (<strong>−5.3 points</strong>). The degradation is concentrated in the harsh tail: the share of pooled edges scoring TSI &lt; 80 rose from <strong>8.6%</strong> to <strong>20.5%</strong>, and TSI &lt; 70 rose from <strong>1.3%</strong> to <strong>10.1%</strong>.</p>
-<p>Every acoustic axis moved the wrong way: harmonic shift <strong>+81.7%</strong>, context harmonic shift <strong>+70.3%</strong>, timbre shift <strong>+20.7%</strong>, loudness jump <strong>+18.1%</strong>, and local pulse mismatch <strong>+111.5%</strong> (pooled edge means, v1 → v2). All 12 Songs have a lower pooled-mean TSI; 11/12 are lower under the base remaining-weight approximation (only <em>唯有主耶穌的寶血</em> is slightly higher).</p>
-<p><strong>Root cause:</strong> v2's automatic cluster scorer removed the <code>n_clusters</code> factor and capped the segment/cluster ratio at 4, collapsing automatic clusters from <strong>440 total (36.7/Song)</strong> to <strong>59 total (4.9/Song)</strong>. The candidate rule is still <code>(cluster, segment-position, measure-position)</code>, so coarser clusters put less musically similar beats into each candidate pool. Fewer edges did not mean better edges: many Songs have fewer candidates yet worse smoothness.</p>
+<p><strong class="bad">v2 fixed transitions remain measurably harsher than v1.</strong> On eligible candidate edges weighted by the base remaining term, the equal-weight Transition Smoothness Index moved from <strong>87.4</strong> to <strong>86.8</strong> (<strong>-0.6 points</strong>). Pooled mean TSI moved from <strong>89.0</strong> to <strong>88.6</strong>. The share of pooled edges scoring TSI &lt; 80 moved from <strong>8.4%</strong> to <strong>10.0%</strong>, and TSI &lt; 70 from <strong>1.3%</strong> to <strong>1.8%</strong>.</p>
+<p>Pooled acoustic axes moved: harmonic shift H <strong>+9.5%</strong>, context harmonic shift Hctx <strong>+6.7%</strong>, timbre shift T <strong>+5.0%</strong>, MFCC distance M <strong>+0.1%</strong>, loudness jump E <strong>+3.1%</strong>, and local pulse mismatch R <strong>+2.1%</strong> (pooled edge means, v1 → v2 fixed). Across Songs, 6/12 have a lower weighted TSI, 1/12 higher, and 5/12 unchanged (pooled-mean TSI: 5/12 lower, 2/12 higher, 5/12 unchanged).</p>
+<p><strong>Supersedes the pre-fix comparison:</strong> pre-fix v2 had <strong>59</strong> total automatic clusters / <strong>3,817</strong> raw candidate edges; fixed v2 has <strong>380</strong> total clusters / <strong>6,959</strong> raw candidate edges. This report supersedes the pre-fix comparison; pre-fix results remain in git history.</p>
 </div>
-
 <div class="stat-grid" aria-label="Headline metrics">
-  <div class="stat"><div class="n">87.4 → 82.1</div><div class="l">TSI, base remaining-weighted (higher = smoother)</div></div>
-  <div class="stat"><div class="n">+81.7%</div><div class="l">harmonic shift H (pooled mean)</div></div>
-  <div class="stat"><div class="n">1.3% → 10.1%</div><div class="l">candidate edges with TSI &lt; 70</div></div>
-  <div class="stat"><div class="n">440 → 59</div><div class="l">total automatic clusters across 12 Songs</div></div>
+  <div class="stat"><div class="n">87.4 → 86.8</div><div class="l">TSI, base remaining-weighted (higher = smoother)</div></div>
+  <div class="stat"><div class="n">+9.5%</div><div class="l">harmonic shift H (pooled mean)</div></div>
+  <div class="stat"><div class="n">1.3% → 1.8%</div><div class="l">candidate edges with TSI &lt; 70</div></div>
+  <div class="stat"><div class="n">440 → 380</div><div class="l">total automatic clusters across 12 Songs</div></div>
 </div>
-
 <h2>What the metrics measure</h2>
 <p>Each transition is a candidate edge from departing beat <code>i</code> to landing beat <code>j</code> in one Analysis JSON. The demo's jump path is a beat-boundary cut (no crossfade on jumps), so acoustic match at that boundary matters. Beat descriptors are computed from the same trimmed audio for both versions; old beat <code>i</code> aligns to new beat <code>i+1</code>.</p>
 <div class="metric-grid">
-  <div class="metric"><b>H · Harmonic shift</b><br><code>1 − cos(chroma_i, chroma_j)</code> using the beat-median 12-bin CQT chroma. 0 = identical pitch-class content, 1 = orthogonal. Higher is harsher.</div>
-  <div class="metric"><b>Hctx · Harmonic context shift</b><br><code>1 − cos(mean(chroma<sub>i−1</sub>, chroma_i), mean(chroma_j, chroma<sub>j+1</sub>))</code>: harmonic content of the two beats <em>before</em> the cut versus the two beats <em>after</em> landing. 0 = same harmonic context.</div>
-  <div class="metric"><b>T · Timbre shift</b><br><code>1 − cos(logmel_i, logmel_j)</code> using the 64-band log-mel spectral shape (mean-centered across frequency per beat). 0 = same instrumentation/spectral shape; higher = more noticeable timbre change.</div>
-  <div class="metric"><b>E · Loudness jump</b><br><code>|RMS<sub>i</sub>(dB) − RMS<sub>j</sub>(dB)|</code>: absolute beat-level loudness change in dB.</div>
-  <div class="metric"><b>R · Pulse / tempo mismatch</b><br><code>|median(d<sub>i−3..i</sub>) − median(d<sub>j..j+3</sub>)| / mean(...)</code>: relative local beat-duration change around the cut, reported as %. 0% = same local pulse.</div>
-  <div class="metric"><b>M · MFCC corroboration</b><br>Per-Song z-scored MFCC 1–19 RMS distance, reported as a supporting timbre metric (not part of TSI).</div>
+<div class="metric"><b>H · Harmonic shift</b><br><code>1 − cos(chroma_i, chroma_j)</code> using the beat-median 12-bin CQT chroma. 0 = identical pitch-class content, 1 = orthogonal. Higher is harsher.</div>
+<div class="metric"><b>Hctx · Harmonic context shift</b><br><code>1 − cos(mean(chroma<sub>i−1</sub>, chroma_i), mean(chroma_j, chroma<sub>j+1</sub>))</code>: harmonic content of the two beats <em>before</em> the cut versus the two beats <em>after</em> landing. 0 = same harmonic context.</div>
+<div class="metric"><b>T · Timbre shift</b><br><code>1 − cos(logmel_i, logmel_j)</code> using the 64-band log-mel spectral shape (mean-centered across frequency per beat). 0 = same instrumentation/spectral shape; higher = more noticeable timbre change.</div>
+<div class="metric"><b>E · Loudness jump</b><br><code>|RMS<sub>i</sub>(dB) − RMS<sub>j</sub>(dB)|</code>: absolute beat-level loudness change in dB.</div>
+<div class="metric"><b>R · Pulse / tempo mismatch</b><br><code>|median(d<sub>i−3..i</sub>) − median(d<sub>j..j+3</sub>)| / mean(...)</code>: relative local beat-duration change around the cut, reported as %. 0% = same local pulse.</div>
+<div class="metric"><b>M · MFCC corroboration</b><br>Per-Song z-scored MFCC 1–19 RMS distance, reported as a supporting timbre metric (not part of TSI).</div>
 </div>
-<p style="margin-top:12px"><strong>Transition Smoothness Index (TSI):</strong>
-<code>100 × [ (1−H) + (1−min(1,T)) + clamp(1−E/12,0,1) + clamp(1−R/0.25,0,1) ] / 4</code>.
-TSI is 0–100: 100 = identical beat-level transition; lower = rougher. The four axes have equal weight. <code>E/12</code> maps a 12 dB loudness jump and <code>R/0.25</code> a 25% local pulse change to zero smoothness on that axis; H and T are already cosine distances in [0,1].</p>
-<p class="muted"><strong>Normal adjacent baseline:</strong> for each Song, the median metric between consecutive beats <code>i → i+1</code> is the normal-continuation reference. Candidate-pool medians are divided by this baseline to express “× normal beat-to-beat shift”. For example, median Hctx rises from <strong>1.03×</strong> to <strong>1.83×</strong> normal.</p>
-
+<p style="margin-top:12px"><strong>Transition Smoothness Index (TSI):</strong> <code>100 × [ (1−H) + (1−min(1,T)) + clamp(1−E/12,0,1) + clamp(1−R/0.25,0,1) ] / 4</code>. TSI is 0–100: 100 = identical beat-level transition; lower = rougher. The four axes have equal weight. <code>E/12</code> maps a 12 dB loudness jump and <code>R/0.25</code> a 25% local pulse change to zero smoothness on that axis; H and T are already cosine distances in [0,1].</p>
+<p class="muted"><strong>Normal adjacent baseline:</strong> for each Song, the median metric between consecutive beats <code>i → i+1</code> is the normal-continuation reference. Candidate-pool medians are divided by this baseline to express “× normal beat-to-beat shift”. For example, median Hctx rises from <strong>1.02×</strong> to <strong>1.07×</strong> normal.</p>
 <h2>Aggregate results</h2>
-<h3>All candidate edges (pooled over 6,211 v1 edges and 3,821 v2 edges)</h3>
+<h3>All candidate edges (pooled over 6,211 v1 edges and 6,959 v2 fixed edges)</h3>
 <div class="table-wrap"><table>
-<thead><tr><th>Metric</th><th class="num">v1 → v2 (pooled mean unless noted)</th><th class="num">Change</th><th>Note</th></tr></thead>
-<tbody>
-<tr><td>H · harmonic shift</td><td class="num">0.088 → 0.161</td><td class="num">+81.7%</td><td class="muted">1−cos(chroma); 0 = identical harmony</td></tr><tr><td>Hctx · harmonic context shift</td><td class="num">0.090 → 0.153</td><td class="num">+70.3%</td><td class="muted">two-beat context before vs after cut</td></tr><tr><td>T · timbre shift</td><td class="num">0.126 → 0.152</td><td class="num">+20.7%</td><td class="muted">1−cos(log-mel spectral shape)</td></tr><tr><td>M · MFCC z-RMS (supporting)</td><td class="num">1.085 → 1.156</td><td class="num">+6.6%</td><td class="muted">standardized MFCC 1–19 distance</td></tr><tr><td>E · loudness jump</td><td class="num">1.75 → 2.07 dB</td><td class="num">+18.1%</td><td class="muted">|RMS dB difference|</td></tr><tr><td>R · pulse mismatch</td><td class="num">1.99 → 4.20 %</td><td class="num">+111.5%</td><td class="muted">local 4-beat tempo mismatch</td></tr><tr><td>TSI · mean</td><td class="num">89.0 → 85.4</td><td class="num">−3.7 pts</td><td class="muted">engine-independent pooled edges</td></tr><tr><td>TSI · P10 (harsh tail)</td><td class="num">80.9 → 69.9</td><td class="num">−11.0 pts</td><td class="muted">lower 10% of candidate edges</td></tr><tr><td>TSI < 80 share</td><td class="num">8.6 → 20.5</td><td class="num">+11.9 pp</td><td class="muted">pooled candidate edges</td></tr><tr><td>TSI < 70 share</td><td class="num">1.3 → 10.1</td><td class="num">+8.8 pp</td><td class="muted">pooled candidate edges</td></tr><tr><td>H · P90</td><td class="num">0.212 → 0.436</td><td class="num">+105.4%</td><td class="muted">worst 10% harmonic shifts</td></tr><tr><td>Hctx · P90</td><td class="num">0.221 → 0.374</td><td class="num">+69.5%</td><td class="muted">worst 10% context shifts</td></tr>
+<thead><tr><th>Metric</th><th class="num">v1 → v2 fixed (pooled mean unless noted)</th><th class="num">Change</th><th>Note</th></tr></thead><tbody>
+<tr><td>H · harmonic shift</td><td class="num">0.088 → 0.097</td><td class="num">+9.5%</td><td class="muted">1−cos(chroma); 0 = identical harmony</td></tr>
+<tr><td>Hctx · harmonic context shift</td><td class="num">0.090 → 0.096</td><td class="num">+6.7%</td><td class="muted">two-beat context before vs after cut</td></tr>
+<tr><td>T · timbre shift</td><td class="num">0.126 → 0.132</td><td class="num">+5.0%</td><td class="muted">1−cos(log-mel spectral shape)</td></tr>
+<tr><td>M · MFCC z-RMS (supporting)</td><td class="num">1.084 → 1.086</td><td class="num">+0.1%</td><td class="muted">standardized MFCC 1–19 distance</td></tr>
+<tr><td>E · loudness jump</td><td class="num">1.75 → 1.80 dB</td><td class="num">+3.1%</td><td class="muted">|RMS dB difference|</td></tr>
+<tr><td>R · pulse mismatch</td><td class="num">1.99 → 2.03 %</td><td class="num">+2.1%</td><td class="muted">local 4-beat tempo mismatch</td></tr>
+<tr><td>TSI · mean</td><td class="num">89.0 → 88.6</td><td class="num">-0.5 pts</td><td class="muted">engine-independent pooled edges</td></tr>
+<tr><td>TSI · P10 (harsh tail)</td><td class="num">80.9 → 80.0</td><td class="num">-0.9 pts</td><td class="muted">lower 10% of candidate edges</td></tr>
+<tr><td>TSI &lt; 80 share</td><td class="num">8.4 → 10.0</td><td class="num">+1.6 pp</td><td class="muted">pooled candidate edges</td></tr>
+<tr><td>TSI &lt; 70 share</td><td class="num">1.3 → 1.8</td><td class="num">+0.5 pp</td><td class="muted">pooled candidate edges</td></tr>
+<tr><td>H · P90</td><td class="num">0.211 → 0.243</td><td class="num">+15.5%</td><td class="muted">worst 10% harmonic shifts</td></tr>
+<tr><td>Hctx · P90</td><td class="num">0.221 → 0.243</td><td class="num">+10.0%</td><td class="muted">worst 10% context shifts</td></tr>
 </tbody></table></div>
-
 <h3>Eligible edges weighted by the base remaining term (approximation)</h3>
-<p class="muted">Eligible = candidate at least 8 beats away and outside the final 4 beats (the engine's effective crossfade suffix when no lyrics or Song Sections are active). Weight = <code>(N − j)²</code>, the base quadratic remaining-runway factor; per-Song weighted means are averaged across 12 Songs. This is a base-weight approximation, not an exact simulation: it omits landing-fatigue decay (<code>0.5^count</code>), random jump probability (0.45), jump-spacing cooldown, Jump-Back-Zone direction rules, and the actual stochastic draw; lyric/Song Section factors are absent in the demo. Eligible edge totals: <strong>6,190</strong> v1 and <strong>3,807</strong> v2.</p>
+<p class="muted">Eligible = candidate at least 8 beats away and outside the final 4 beats (the engine's effective crossfade suffix when no lyrics or Song Sections are active). Weight = <code>(N − j)²</code>, the base quadratic remaining-runway factor; per-Song weighted means are averaged across 12 Songs. This is a base-weight approximation, not an exact simulation: it omits landing-fatigue decay (<code>0.5^count</code>), random jump probability (0.45), jump-spacing cooldown, Jump-Back-Zone direction rules, and the actual stochastic draw; lyric/Song Section factors are absent in the demo. Eligible edge totals: <strong>6,190</strong> v1 and <strong>6,931</strong> v2 fixed.</p>
 <div class="table-wrap"><table>
-<thead><tr><th>Metric</th><th class="num">v1 → v2 (weighted mean)</th><th class="num">Change</th><th>Note</th></tr></thead>
-<tbody>
-<tr><td>H · harmonic shift</td><td class="num">0.122 → 0.203</td><td class="num">+66.4%</td><td class="muted">weighted mean</td></tr><tr><td>Hctx · harmonic context shift</td><td class="num">0.129 → 0.178</td><td class="num">+37.5%</td><td class="muted">weighted mean</td></tr><tr><td>T · timbre shift</td><td class="num">0.132 → 0.185</td><td class="num">+39.8%</td><td class="muted">weighted mean</td></tr><tr><td>M · MFCC z-RMS (supporting)</td><td class="num">1.116 → 1.324</td><td class="num">+18.6%</td><td class="muted">weighted mean</td></tr><tr><td>E · loudness jump</td><td class="num">1.93 → 2.88 dB</td><td class="num">+49.6%</td><td class="muted">weighted mean</td></tr><tr><td>R · pulse mismatch</td><td class="num">2.35 → 3.69 %</td><td class="num">+57.3%</td><td class="muted">weighted mean</td></tr><tr><td>TSI · smoothness index</td><td class="num">87.4 → 82.1</td><td class="num">−5.3 pts</td><td class="muted">weighted mean</td></tr>
+<thead><tr><th>Metric</th><th class="num">v1 → v2 fixed (weighted mean)</th><th class="num">Change</th><th>Note</th></tr></thead><tbody>
+<tr><td>H · harmonic shift</td><td class="num">0.122 → 0.132</td><td class="num">+8.8%</td><td class="muted">weighted mean</td></tr>
+<tr><td>Hctx · harmonic context shift</td><td class="num">0.129 → 0.136</td><td class="num">+4.9%</td><td class="muted">weighted mean</td></tr>
+<tr><td>T · timbre shift</td><td class="num">0.133 → 0.138</td><td class="num">+3.9%</td><td class="muted">weighted mean</td></tr>
+<tr><td>M · MFCC z-RMS (supporting)</td><td class="num">1.115 → 1.138</td><td class="num">+2.1%</td><td class="muted">weighted mean</td></tr>
+<tr><td>E · loudness jump</td><td class="num">1.92 → 1.93 dB</td><td class="num">+0.2%</td><td class="muted">weighted mean</td></tr>
+<tr><td>R · pulse mismatch</td><td class="num">2.35 → 2.51 %</td><td class="num">+6.8%</td><td class="muted">weighted mean</td></tr>
+<tr><td>TSI · smoothness index</td><td class="num">87.4 → 86.8</td><td class="num">-0.6 pts</td><td class="muted">weighted mean</td></tr>
 </tbody></table></div>
-
 <h2>Per-Song results (base remaining-weighted eligible edges)</h2>
-<p class="muted">Rows sorted by v2 TSI ascending (worst first). Each cell shows v1 → v2; the parenthesized number in the TSI cell is the signed change in points. Chart bars use the same base remaining-weighted per-Song TSI.</p>
+<p class="muted">Rows sorted by v2 fixed TSI ascending (worst first). Each cell shows v1 → v2 fixed; the parenthesized number in the TSI cell is the signed change in points. Chart bars use the same base remaining-weighted per-Song TSI.</p>
 <div class="chart-wrap">
-<div class="legend"><span><span class="swatch" style="background:#64748b"></span>v1 legacy</span><span><span class="swatch" style="background:#dc5a3a"></span>v2 robustness</span></div>
-<svg role="img" aria-label="Transition Smoothness Index by Song, v1 versus v2" viewBox="0 0 1000 540" width="1000" height="540">
-<title>Transition Smoothness Index by Song: v1 versus v2 (base remaining-weighted)</title>
+<div class="legend"><span><span class="swatch" style="background:#64748b"></span>v1 legacy</span><span><span class="swatch" style="background:#dc5a3a"></span>v2 fixed</span></div>
+<svg role="img" aria-label="Transition Smoothness Index by Song, v1 versus v2 fixed" viewBox="0 0 1000 540" width="1000" height="540">
+<title>Transition Smoothness Index by Song: v1 versus v2 fixed (base remaining-weighted)</title>
 <line x1="250.0" y1="30" x2="250.0" y2="516" stroke="#e5e7eb" stroke-width="1"/>
 <text x="250.0" y="22" font-size="11" fill="#64748b" text-anchor="middle">0</text>
 <line x1="380.0" y1="30" x2="380.0" y2="516" stroke="#e5e7eb" stroke-width="1"/>
@@ -115,108 +122,118 @@ TSI is 0–100: 100 = identical beat-level transition; lower = rougher. The four
 <text x="900.0" y="22" font-size="11" fill="#64748b" text-anchor="middle">100</text>
 <text x="250" y="10" font-size="11" fill="#64748b">Transition Smoothness Index (0–100; higher = smoother)</text>
 <text x="10" y="61" font-size="12" fill="#111827"><title>寧靜谷</title>01  寧靜谷</text>
-<rect x="250" y="47" width="484.4" height="11" rx="2" fill="#64748b"><title>寧靜谷 — v1 TSI 74.5</title></rect>
+<rect x="250.0" y="47" width="484.4" height="11" rx="2" fill="#64748b"><title>寧靜谷 — v1 TSI 74.5</title></rect>
 <text x="740.4" y="56.5" font-size="10.5" fill="#475569">74.5</text>
-<rect x="250" y="61" width="412.9" height="11" rx="2" fill="#dc5a3a"><title>寧靜谷 — v2 TSI 63.5</title></rect>
-<text x="668.9" y="70.5" font-size="10.5" fill="#475569">63.5</text>
-<text x="10" y="99" font-size="12" fill="#111827"><title>何等恩典</title>02  何等恩典</text>
-<rect x="250" y="85" width="553.7" height="11" rx="2" fill="#64748b"><title>何等恩典 — v1 TSI 85.2</title></rect>
-<text x="809.7" y="94.5" font-size="10.5" fill="#475569">85.2</text>
-<rect x="250" y="99" width="495.7" height="11" rx="2" fill="#dc5a3a"><title>何等恩典 — v2 TSI 76.3</title></rect>
-<text x="751.7" y="108.5" font-size="10.5" fill="#475569">76.3</text>
-<text x="10" y="137" font-size="12" fill="#111827"><title>讓讚美飛揚 [古典版]</title>03  讓讚美飛揚 [古典版]</text>
-<rect x="250" y="123" width="554.8" height="11" rx="2" fill="#64748b"><title>讓讚美飛揚 [古典版] — v1 TSI 85.4</title></rect>
-<text x="810.8" y="132.5" font-size="10.5" fill="#475569">85.4</text>
-<rect x="250" y="137" width="499.0" height="11" rx="2" fill="#dc5a3a"><title>讓讚美飛揚 [古典版] — v2 TSI 76.8</title></rect>
-<text x="755.0" y="146.5" font-size="10.5" fill="#475569">76.8</text>
-<text x="10" y="175" font-size="12" fill="#111827"><title>來歡呼來讚美</title>04  來歡呼來讚美</text>
-<rect x="250" y="161" width="563.3" height="11" rx="2" fill="#64748b"><title>來歡呼來讚美 — v1 TSI 86.7</title></rect>
-<text x="819.3" y="170.5" font-size="10.5" fill="#475569">86.7</text>
-<rect x="250" y="175" width="520.4" height="11" rx="2" fill="#dc5a3a"><title>來歡呼來讚美 — v2 TSI 80.1</title></rect>
-<text x="776.4" y="184.5" font-size="10.5" fill="#475569">80.1</text>
-<text x="10" y="213" font-size="12" fill="#111827"><title>I Will Sing Hallelujah [我要唱哈利路亞]</title>05  I Will Sing Halleluj…</text>
-<rect x="250" y="199" width="552.3" height="11" rx="2" fill="#64748b"><title>I Will Sing Hallelujah [我要唱哈利路亞] — v1 TSI 85.0</title></rect>
-<text x="808.3" y="208.5" font-size="10.5" fill="#475569">85.0</text>
-<rect x="250" y="213" width="525.7" height="11" rx="2" fill="#dc5a3a"><title>I Will Sing Hallelujah [我要唱哈利路亞] — v2 TSI 80.9</title></rect>
-<text x="781.7" y="222.5" font-size="10.5" fill="#475569">80.9</text>
-<text x="10" y="251" font-size="12" fill="#111827"><title>得勝的歌</title>06  得勝的歌</text>
-<rect x="250" y="237" width="600.8" height="11" rx="2" fill="#64748b"><title>得勝的歌 — v1 TSI 92.4</title></rect>
-<text x="856.8" y="246.5" font-size="10.5" fill="#475569">92.4</text>
-<rect x="250" y="251" width="527.2" height="11" rx="2" fill="#dc5a3a"><title>得勝的歌 — v2 TSI 81.1</title></rect>
-<text x="783.2" y="260.5" font-size="10.5" fill="#475569">81.1</text>
+<rect x="250.0" y="61" width="480.5" height="11" rx="2" fill="#dc5a3a"><title>寧靜谷 — v2 fixed TSI 73.9</title></rect>
+<text x="736.5" y="70.5" font-size="10.5" fill="#475569">73.9</text>
+<text x="10" y="99" font-size="12" fill="#111827"><title>I Will Sing Hallelujah [我要唱哈利路亞]</title>02  I Will Sing Halleluja…</text>
+<rect x="250.0" y="85" width="552.7" height="11" rx="2" fill="#64748b"><title>I Will Sing Hallelujah [我要唱哈利路亞] — v1 TSI 85.0</title></rect>
+<text x="808.7" y="94.5" font-size="10.5" fill="#475569">85.0</text>
+<rect x="250.0" y="99" width="533.7" height="11" rx="2" fill="#dc5a3a"><title>I Will Sing Hallelujah [我要唱哈利路亞] — v2 fixed TSI 82.1</title></rect>
+<text x="789.7" y="108.5" font-size="10.5" fill="#475569">82.1</text>
+<text x="10" y="137" font-size="12" fill="#111827"><title>何等恩典</title>03  何等恩典</text>
+<rect x="250.0" y="123" width="553.8" height="11" rx="2" fill="#64748b"><title>何等恩典 — v1 TSI 85.2</title></rect>
+<text x="809.8" y="132.5" font-size="10.5" fill="#475569">85.2</text>
+<rect x="250.0" y="137" width="553.8" height="11" rx="2" fill="#dc5a3a"><title>何等恩典 — v2 fixed TSI 85.2</title></rect>
+<text x="809.8" y="146.5" font-size="10.5" fill="#475569">85.2</text>
+<text x="10" y="175" font-size="12" fill="#111827"><title>讓讚美飛揚 [古典版]</title>04  讓讚美飛揚 [古典版]</text>
+<rect x="250.0" y="161" width="554.8" height="11" rx="2" fill="#64748b"><title>讓讚美飛揚 [古典版] — v1 TSI 85.3</title></rect>
+<text x="810.8" y="170.5" font-size="10.5" fill="#475569">85.3</text>
+<rect x="250.0" y="175" width="554.8" height="11" rx="2" fill="#dc5a3a"><title>讓讚美飛揚 [古典版] — v2 fixed TSI 85.3</title></rect>
+<text x="810.8" y="184.5" font-size="10.5" fill="#475569">85.3</text>
+<text x="10" y="213" font-size="12" fill="#111827"><title>唯有主耶穌的寶血</title>05  唯有主耶穌的寶血</text>
+<rect x="250.0" y="199" width="563.8" height="11" rx="2" fill="#64748b"><title>唯有主耶穌的寶血 — v1 TSI 86.7</title></rect>
+<text x="819.8" y="208.5" font-size="10.5" fill="#475569">86.7</text>
+<rect x="250.0" y="213" width="562.3" height="11" rx="2" fill="#dc5a3a"><title>唯有主耶穌的寶血 — v2 fixed TSI 86.5</title></rect>
+<text x="818.3" y="222.5" font-size="10.5" fill="#475569">86.5</text>
+<text x="10" y="251" font-size="12" fill="#111827"><title>來歡呼來讚美</title>06  來歡呼來讚美</text>
+<rect x="250.0" y="237" width="563.5" height="11" rx="2" fill="#64748b"><title>來歡呼來讚美 — v1 TSI 86.7</title></rect>
+<text x="819.5" y="246.5" font-size="10.5" fill="#475569">86.7</text>
+<rect x="250.0" y="251" width="563.9" height="11" rx="2" fill="#dc5a3a"><title>來歡呼來讚美 — v2 fixed TSI 86.8</title></rect>
+<text x="819.9" y="260.5" font-size="10.5" fill="#475569">86.8</text>
 <text x="10" y="289" font-size="12" fill="#111827"><title>阿爸天父</title>07  阿爸天父</text>
-<rect x="250" y="275" width="566.2" height="11" rx="2" fill="#64748b"><title>阿爸天父 — v1 TSI 87.1</title></rect>
-<text x="822.2" y="284.5" font-size="10.5" fill="#475569">87.1</text>
-<rect x="250" y="289" width="548.0" height="11" rx="2" fill="#dc5a3a"><title>阿爸天父 — v2 TSI 84.3</title></rect>
-<text x="804.0" y="298.5" font-size="10.5" fill="#475569">84.3</text>
+<rect x="250.0" y="275" width="566.3" height="11" rx="2" fill="#64748b"><title>阿爸天父 — v1 TSI 87.1</title></rect>
+<text x="822.3" y="284.5" font-size="10.5" fill="#475569">87.1</text>
+<rect x="250.0" y="289" width="566.3" height="11" rx="2" fill="#dc5a3a"><title>阿爸天父 — v2 fixed TSI 87.1</title></rect>
+<text x="822.3" y="298.5" font-size="10.5" fill="#475569">87.1</text>
 <text x="10" y="327" font-size="12" fill="#111827"><title>一切歌頌讚美</title>08  一切歌頌讚美</text>
-<rect x="250" y="313" width="574.3" height="11" rx="2" fill="#64748b"><title>一切歌頌讚美 — v1 TSI 88.4</title></rect>
-<text x="830.3" y="322.5" font-size="10.5" fill="#475569">88.4</text>
-<rect x="250" y="327" width="555.4" height="11" rx="2" fill="#dc5a3a"><title>一切歌頌讚美 — v2 TSI 85.4</title></rect>
-<text x="811.4" y="336.5" font-size="10.5" fill="#475569">85.4</text>
-<text x="10" y="365" font-size="12" fill="#111827"><title>唯有主耶穌的寶血</title>09  唯有主耶穌的寶血</text>
-<rect x="250" y="351" width="563.5" height="11" rx="2" fill="#64748b"><title>唯有主耶穌的寶血 — v1 TSI 86.7</title></rect>
-<text x="819.5" y="360.5" font-size="10.5" fill="#475569">86.7</text>
-<rect x="250" y="365" width="571.2" height="11" rx="2" fill="#dc5a3a"><title>唯有主耶穌的寶血 — v2 TSI 87.9</title></rect>
-<text x="827.2" y="374.5" font-size="10.5" fill="#475569">87.9</text>
-<text x="10" y="403" font-size="12" fill="#111827"><title>Here I Bow</title>10  Here I Bow</text>
-<rect x="250" y="389" width="602.3" height="11" rx="2" fill="#64748b"><title>Here I Bow — v1 TSI 92.7</title></rect>
-<text x="858.3" y="398.5" font-size="10.5" fill="#475569">92.7</text>
-<rect x="250" y="403" width="575.2" height="11" rx="2" fill="#dc5a3a"><title>Here I Bow — v2 TSI 88.5</title></rect>
-<text x="831.2" y="412.5" font-size="10.5" fill="#475569">88.5</text>
+<rect x="250.0" y="313" width="574.2" height="11" rx="2" fill="#64748b"><title>一切歌頌讚美 — v1 TSI 88.3</title></rect>
+<text x="830.2" y="322.5" font-size="10.5" fill="#475569">88.3</text>
+<rect x="250.0" y="327" width="574.2" height="11" rx="2" fill="#dc5a3a"><title>一切歌頌讚美 — v2 fixed TSI 88.3</title></rect>
+<text x="830.2" y="336.5" font-size="10.5" fill="#475569">88.3</text>
+<text x="10" y="365" font-size="12" fill="#111827"><title>Here I Bow</title>09  Here I Bow</text>
+<rect x="250.0" y="351" width="602.4" height="11" rx="2" fill="#64748b"><title>Here I Bow — v1 TSI 92.7</title></rect>
+<text x="858.4" y="360.5" font-size="10.5" fill="#475569">92.7</text>
+<rect x="250.0" y="365" width="589.0" height="11" rx="2" fill="#dc5a3a"><title>Here I Bow — v2 fixed TSI 90.6</title></rect>
+<text x="845.0" y="374.5" font-size="10.5" fill="#475569">90.6</text>
+<text x="10" y="403" font-size="12" fill="#111827"><title>得勝的歌</title>10  得勝的歌</text>
+<rect x="250.0" y="389" width="600.2" height="11" rx="2" fill="#64748b"><title>得勝的歌 — v1 TSI 92.3</title></rect>
+<text x="856.2" y="398.5" font-size="10.5" fill="#475569">92.3</text>
+<rect x="250.0" y="403" width="594.0" height="11" rx="2" fill="#dc5a3a"><title>得勝的歌 — v2 fixed TSI 91.4</title></rect>
+<text x="850.0" y="412.5" font-size="10.5" fill="#475569">91.4</text>
 <text x="10" y="441" font-size="12" fill="#111827"><title>喜樂泉源</title>11  喜樂泉源</text>
-<rect x="250" y="427" width="598.7" height="11" rx="2" fill="#64748b"><title>喜樂泉源 — v1 TSI 92.1</title></rect>
+<rect x="250.0" y="427" width="598.7" height="11" rx="2" fill="#64748b"><title>喜樂泉源 — v1 TSI 92.1</title></rect>
 <text x="854.7" y="436.5" font-size="10.5" fill="#475569">92.1</text>
-<rect x="250" y="441" width="577.6" height="11" rx="2" fill="#dc5a3a"><title>喜樂泉源 — v2 TSI 88.9</title></rect>
-<text x="833.6" y="450.5" font-size="10.5" fill="#475569">88.9</text>
+<rect x="250.0" y="441" width="597.5" height="11" rx="2" fill="#dc5a3a"><title>喜樂泉源 — v2 fixed TSI 91.9</title></rect>
+<text x="853.5" y="450.5" font-size="10.5" fill="#475569">91.9</text>
 <text x="10" y="479" font-size="12" fill="#111827"><title>得勝的宣告</title>12  得勝的宣告</text>
-<rect x="250" y="465" width="603.5" height="11" rx="2" fill="#64748b"><title>得勝的宣告 — v1 TSI 92.9</title></rect>
-<text x="859.5" y="474.5" font-size="10.5" fill="#475569">92.9</text>
-<rect x="250" y="479" width="598.9" height="11" rx="2" fill="#dc5a3a"><title>得勝的宣告 — v2 TSI 92.1</title></rect>
-<text x="854.9" y="488.5" font-size="10.5" fill="#475569">92.1</text>
+<rect x="250.0" y="465" width="603.2" height="11" rx="2" fill="#64748b"><title>得勝的宣告 — v1 TSI 92.8</title></rect>
+<text x="859.2" y="474.5" font-size="10.5" fill="#475569">92.8</text>
+<rect x="250.0" y="479" width="603.2" height="11" rx="2" fill="#dc5a3a"><title>得勝的宣告 — v2 fixed TSI 92.8</title></rect>
+<text x="859.2" y="488.5" font-size="10.5" fill="#475569">92.8</text>
 </svg>
 </div>
 <div class="table-wrap"><table>
-<thead><tr>
-<th class="num">#</th><th>Song</th><th class="num">Clusters</th><th class="num">Candidate edges</th><th class="num">TSI</th><th class="num">H</th><th class="num">Hctx</th><th class="num">T</th><th class="num">E</th><th class="num">R</th>
-</tr></thead>
-<tbody>
-<tr><td class="num">01</td><td class="song">寧靜谷</td><td class="num">44 → 2</td><td class="num">116 → 278</td><td class="num tsi down">74.5 → 63.5 <span class="delta">(-11.0)</span></td><td class="num">0.210 → 0.328</td><td class="num">0.184 → 0.263</td><td class="num">0.136 → 0.235</td><td class="num">3.82 → 7.80 dB</td><td class="num">9.7 → 9.6%</td></tr><tr><td class="num">02</td><td class="song">何等恩典</td><td class="num">44 → 3</td><td class="num">64 → 57</td><td class="num tsi down">85.2 → 76.3 <span class="delta">(-8.9)</span></td><td class="num">0.251 → 0.417</td><td class="num">0.286 → 0.356</td><td class="num">0.107 → 0.162</td><td class="num">1.99 → 4.06 dB</td><td class="num">1.7 → 0.8%</td></tr><tr><td class="num">03</td><td class="song">讓讚美飛揚 [古典版]</td><td class="num">13 → 2</td><td class="num">958 → 32</td><td class="num tsi down">85.4 → 76.8 <span class="delta">(-8.6)</span></td><td class="num">0.148 → 0.354</td><td class="num">0.170 → 0.270</td><td class="num">0.091 → 0.147</td><td class="num">1.34 → 4.33 dB</td><td class="num">5.9 → 3.5%</td></tr><tr><td class="num">04</td><td class="song">來歡呼來讚美</td><td class="num">41 → 2</td><td class="num">736 → 142</td><td class="num tsi down">86.7 → 80.1 <span class="delta">(-6.6)</span></td><td class="num">0.070 → 0.109</td><td class="num">0.045 → 0.079</td><td class="num">0.225 → 0.342</td><td class="num">2.51 → 3.45 dB</td><td class="num">1.0 → 1.6%</td></tr><tr><td class="num">05</td><td class="song">I Will Sing Hallelujah [我要唱哈利路亞]</td><td class="num">48 → 6</td><td class="num">137 → 134</td><td class="num tsi down">85.0 → 80.9 <span class="delta">(-4.1)</span></td><td class="num">0.202 → 0.268</td><td class="num">0.225 → 0.237</td><td class="num">0.155 → 0.214</td><td class="num">2.42 → 2.95 dB</td><td class="num">1.1 → 1.5%</td></tr><tr><td class="num">06</td><td class="song">得勝的歌</td><td class="num">48 → 4</td><td class="num">488 → 315</td><td class="num tsi down">92.4 → 81.1 <span class="delta">(-11.3)</span></td><td class="num">0.076 → 0.269</td><td class="num">0.099 → 0.242</td><td class="num">0.095 → 0.145</td><td class="num">0.99 → 1.33 dB</td><td class="num">1.3 → 13.8%</td></tr><tr><td class="num">07</td><td class="song">阿爸天父</td><td class="num">40 → 13</td><td class="num">32 → 566</td><td class="num tsi down">87.1 → 84.3 <span class="delta">(-2.8)</span></td><td class="num">0.190 → 0.268</td><td class="num">0.226 → 0.288</td><td class="num">0.123 → 0.133</td><td class="num">1.74 → 2.16 dB</td><td class="num">1.4 → 1.2%</td></tr><tr><td class="num">08</td><td class="song">一切歌頌讚美</td><td class="num">33 → 7</td><td class="num">1,990 → 212</td><td class="num tsi down">88.4 → 85.4 <span class="delta">(-2.9)</span></td><td class="num">0.065 → 0.070</td><td class="num">0.058 → 0.054</td><td class="num">0.153 → 0.256</td><td class="num">2.27 → 2.36 dB</td><td class="num">1.5 → 1.5%</td></tr><tr><td class="num">09</td><td class="song">唯有主耶穌的寶血</td><td class="num">11 → 3</td><td class="num">446 → 462</td><td class="num tsi up">86.7 → 87.9 <span class="delta">(+1.2)</span></td><td class="num">0.097 → 0.122</td><td class="num">0.090 → 0.127</td><td class="num">0.165 → 0.160</td><td class="num">2.57 → 1.84 dB</td><td class="num">1.7 → 1.3%</td></tr><tr><td class="num">10</td><td class="song">Here I Bow</td><td class="num">47 → 7</td><td class="num">380 → 1,076</td><td class="num tsi down">92.7 → 88.5 <span class="delta">(-4.2)</span></td><td class="num">0.073 → 0.108</td><td class="num">0.095 → 0.118</td><td class="num">0.074 → 0.093</td><td class="num">1.40 → 1.60 dB</td><td class="num">0.7 → 7.3%</td></tr><tr><td class="num">11</td><td class="song">喜樂泉源</td><td class="num">26 → 3</td><td class="num">574 → 287</td><td class="num tsi down">92.1 → 88.9 <span class="delta">(-3.2)</span></td><td class="num">0.053 → 0.087</td><td class="num">0.052 → 0.075</td><td class="num">0.108 → 0.164</td><td class="num">1.29 → 1.76 dB</td><td class="num">1.2 → 1.2%</td></tr><tr><td class="num">12</td><td class="song">得勝的宣告</td><td class="num">45 → 7</td><td class="num">290 → 260</td><td class="num tsi down">92.9 → 92.1 <span class="delta">(-0.7)</span></td><td class="num">0.026 → 0.029</td><td class="num">0.021 → 0.024</td><td class="num">0.157 → 0.170</td><td class="num">0.79 → 0.95 dB</td><td class="num">0.9 → 1.1%</td></tr>
+<thead><tr><th class="num">#</th><th>Song</th><th class="num">Clusters</th><th class="num">Candidate edges</th><th class="num">TSI (delta)</th><th class="num">H</th><th class="num">Hctx</th><th class="num">T</th><th class="num">E</th><th class="num">R</th></tr></thead><tbody>
+<tr><td class="num">01</td><td class="song">寧靜谷</td><td class="num">44 → 31</td><td class="num">116 → 168</td><td class="num tsi down">74.5 → 73.9 <span class="delta">(-0.6)</span></td><td class="num">0.209 → 0.213</td><td class="num">0.184 → 0.180</td><td class="num">0.137 → 0.158</td><td class="num">3.80 → 3.28 dB</td><td class="num">9.7 → 10.2%</td></tr>
+<tr><td class="num">02</td><td class="song">I Will Sing Hallelujah [我要唱哈利路亞]</td><td class="num">48 → 25</td><td class="num">137 → 373</td><td class="num tsi down">85.0 → 82.1 <span class="delta">(-2.9)</span></td><td class="num">0.201 → 0.240</td><td class="num">0.225 → 0.229</td><td class="num">0.154 → 0.184</td><td class="num">2.42 → 2.87 dB</td><td class="num">1.1 → 1.6%</td></tr>
+<tr><td class="num">03</td><td class="song">何等恩典</td><td class="num">44 → 44</td><td class="num">64 → 64</td><td class="num tsi flat">85.2 → 85.2 <span class="delta">(0.0)</span></td><td class="num">0.250 → 0.250</td><td class="num">0.286 → 0.286</td><td class="num">0.108 → 0.108</td><td class="num">1.99 → 1.99 dB</td><td class="num">1.7 → 1.7%</td></tr>
+<tr><td class="num">04</td><td class="song">讓讚美飛揚 [古典版]</td><td class="num">13 → 13</td><td class="num">958 → 958</td><td class="num tsi flat">85.3 → 85.3 <span class="delta">(0.0)</span></td><td class="num">0.148 → 0.148</td><td class="num">0.170 → 0.170</td><td class="num">0.090 → 0.090</td><td class="num">1.34 → 1.34 dB</td><td class="num">5.9 → 5.9%</td></tr>
+<tr><td class="num">05</td><td class="song">唯有主耶穌的寶血</td><td class="num">11 → 11</td><td class="num">446 → 452</td><td class="num tsi down">86.7 → 86.5 <span class="delta">(-0.2)</span></td><td class="num">0.096 → 0.093</td><td class="num">0.089 → 0.087</td><td class="num">0.165 → 0.164</td><td class="num">2.54 → 2.52 dB</td><td class="num">1.7 → 2.6%</td></tr>
+<tr><td class="num">06</td><td class="song">來歡呼來讚美</td><td class="num">41 → 26</td><td class="num">736 → 1,110</td><td class="num tsi up">86.7 → 86.8 <span class="delta">(+0.1)</span></td><td class="num">0.071 → 0.076</td><td class="num">0.046 → 0.051</td><td class="num">0.224 → 0.218</td><td class="num">2.50 → 2.38 dB</td><td class="num">1.0 → 1.0%</td></tr>
+<tr><td class="num">07</td><td class="song">阿爸天父</td><td class="num">40 → 40</td><td class="num">32 → 32</td><td class="num tsi flat">87.1 → 87.1 <span class="delta">(0.0)</span></td><td class="num">0.190 → 0.190</td><td class="num">0.226 → 0.226</td><td class="num">0.124 → 0.124</td><td class="num">1.73 → 1.73 dB</td><td class="num">1.4 → 1.4%</td></tr>
+<tr><td class="num">08</td><td class="song">一切歌頌讚美</td><td class="num">33 → 33</td><td class="num">1,990 → 1,990</td><td class="num tsi flat">88.3 → 88.3 <span class="delta">(0.0)</span></td><td class="num">0.065 → 0.065</td><td class="num">0.058 → 0.058</td><td class="num">0.153 → 0.153</td><td class="num">2.28 → 2.28 dB</td><td class="num">1.5 → 1.5%</td></tr>
+<tr><td class="num">09</td><td class="song">Here I Bow</td><td class="num">47 → 47</td><td class="num">380 → 396</td><td class="num tsi down">92.7 → 90.6 <span class="delta">(-2.1)</span></td><td class="num">0.073 → 0.102</td><td class="num">0.095 → 0.118</td><td class="num">0.074 → 0.090</td><td class="num">1.39 → 1.74 dB</td><td class="num">0.7 → 1.0%</td></tr>
+<tr><td class="num">10</td><td class="song">得勝的歌</td><td class="num">48 → 39</td><td class="num">488 → 548</td><td class="num tsi down">92.3 → 91.4 <span class="delta">(-1.0)</span></td><td class="num">0.077 → 0.131</td><td class="num">0.100 → 0.148</td><td class="num">0.095 → 0.098</td><td class="num">1.02 → 0.85 dB</td><td class="num">1.3 → 1.1%</td></tr>
+<tr><td class="num">11</td><td class="song">喜樂泉源</td><td class="num">26 → 26</td><td class="num">574 → 578</td><td class="num tsi down">92.1 → 91.9 <span class="delta">(-0.2)</span></td><td class="num">0.053 → 0.053</td><td class="num">0.052 → 0.052</td><td class="num">0.109 → 0.109</td><td class="num">1.29 → 1.34 dB</td><td class="num">1.2 → 1.2%</td></tr>
+<tr><td class="num">12</td><td class="song">得勝的宣告</td><td class="num">45 → 45</td><td class="num">290 → 290</td><td class="num tsi flat">92.8 → 92.8 <span class="delta">(0.0)</span></td><td class="num">0.026 → 0.026</td><td class="num">0.021 → 0.021</td><td class="num">0.159 → 0.159</td><td class="num">0.79 → 0.79 dB</td><td class="num">0.9 → 0.9%</td></tr>
 </tbody></table></div>
-
-<h2>Harshest v2 candidate transitions (excluding lead-in beat 0)</h2>
-<p class="muted">These are actual v2 candidate edges, sorted by TSI ascending. Times are on the analysis timeline (seconds from the start of the trimmed audio); beat IDs are ordinals in v2.</p>
+<h2>Harshest v2 fixed candidate transitions (excluding lead-in beat 0)</h2>
+<p class="muted">These are actual v2 fixed candidate edges, sorted by TSI ascending. Times are on the analysis timeline (seconds from the start of the trimmed audio); beat IDs are ordinals in v2 fixed.</p>
 <div class="table-wrap"><table>
-<thead><tr><th>Song</th><th class="num">Beat IDs</th><th class="num">Start times</th><th class="num">TSI</th><th class="num">H</th><th class="num">Hctx</th><th class="num">T</th><th class="num">E</th><th class="num">R</th></tr></thead>
-<tbody>
-<tr><td class="song">Here I Bow</td><td class="num">388 → 45</td><td class="num">219.1s → 39.1s</td><td class="num tsi down">30.8</td><td class="num">0.436</td><td class="num">0.300</td><td class="num">0.330</td><td class="num">12.2 dB</td><td class="num">67.3%</td></tr><tr><td class="song">寧靜谷</td><td class="num">127 → 8</td><td class="num">124.4s → 8.2s</td><td class="num tsi down">35.0</td><td class="num">0.659</td><td class="num">0.560</td><td class="num">0.351</td><td class="num">20.2 dB</td><td class="num">14.8%</td></tr><tr><td class="song">寧靜谷</td><td class="num">356 → 169</td><td class="num">324.9s → 160.3s</td><td class="num tsi down">37.1</td><td class="num">0.474</td><td class="num">0.274</td><td class="num">0.466</td><td class="num">13.9 dB</td><td class="num">14.4%</td></tr><tr><td class="song">寧靜谷</td><td class="num">4 → 125</td><td class="num">4.0s → 122.5s</td><td class="num tsi down">37.4</td><td class="num">0.436</td><td class="num">0.402</td><td class="num">0.649</td><td class="num">27.4 dB</td><td class="num">10.5%</td></tr><tr><td class="song">寧靜谷</td><td class="num">128 → 9</td><td class="num">125.3s → 9.3s</td><td class="num tsi down">38.3</td><td class="num">0.551</td><td class="num">0.526</td><td class="num">0.456</td><td class="num">23.7 dB</td><td class="num">11.6%</td></tr><tr><td class="song">寧靜谷</td><td class="num">168 → 333</td><td class="num">159.5s → 303.2s</td><td class="num tsi down">38.3</td><td class="num">0.754</td><td class="num">0.446</td><td class="num">0.232</td><td class="num">9.2 dB</td><td class="num">17.8%</td></tr><tr><td class="song">寧靜谷</td><td class="num">180 → 369</td><td class="num">169.4s → 336.2s</td><td class="num tsi down">38.9</td><td class="num">0.084</td><td class="num">0.074</td><td class="num">0.359</td><td class="num">20.7 dB</td><td class="num">26.5%</td></tr><tr><td class="song">寧靜谷</td><td class="num">331 → 356</td><td class="num">301.2s → 324.9s</td><td class="num tsi down">39.3</td><td class="num">0.757</td><td class="num">0.460</td><td class="num">0.462</td><td class="num">10.5 dB</td><td class="num">8.3%</td></tr>
+<thead><tr><th>Song</th><th class="num">Beat IDs</th><th class="num">Start times</th><th class="num">TSI</th><th class="num">H</th><th class="num">Hctx</th><th class="num">T</th><th class="num">E</th><th class="num">R</th></tr></thead><tbody>
+<tr><td class="song">寧靜谷</td><td class="num">219 → 88</td><td class="num">204.1s → 85.6s</td><td class="num tsi down">43.1</td><td class="num">0.442</td><td class="num">0.357</td><td class="num">0.115</td><td class="num">13.14 dB</td><td class="num">18.0%</td></tr>
+<tr><td class="song">寧靜谷</td><td class="num">215 → 84</td><td class="num">200.5s → 81.4s</td><td class="num tsi down">43.8</td><td class="num">0.649</td><td class="num">0.363</td><td class="num">0.254</td><td class="num">7.48 dB</td><td class="num">18.1%</td></tr>
+<tr><td class="song">寧靜谷</td><td class="num">216 → 85</td><td class="num">201.4s → 82.4s</td><td class="num tsi down">45.7</td><td class="num">0.338</td><td class="num">0.158</td><td class="num">0.486</td><td class="num">7.42 dB</td><td class="num">18.3%</td></tr>
+<tr><td class="song">寧靜谷</td><td class="num">88 → 221</td><td class="num">85.6s → 206.0s</td><td class="num tsi down">45.7</td><td class="num">0.428</td><td class="num">0.208</td><td class="num">0.235</td><td class="num">8.07 dB</td><td class="num">20.9%</td></tr>
+<tr><td class="song">寧靜谷</td><td class="num">51 → 216</td><td class="num">50.2s → 201.4s</td><td class="num tsi down">49.3</td><td class="num">0.662</td><td class="num">0.469</td><td class="num">0.437</td><td class="num">2.77 dB</td><td class="num">17.4%</td></tr>
+<tr><td class="song">寧靜谷</td><td class="num">89 → 222</td><td class="num">86.7s → 206.9s</td><td class="num tsi down">54.4</td><td class="num">0.548</td><td class="num">0.252</td><td class="num">0.143</td><td class="num">4.27 dB</td><td class="num">19.5%</td></tr>
+<tr><td class="song">寧靜谷</td><td class="num">83 → 216</td><td class="num">80.4s → 201.4s</td><td class="num tsi down">54.6</td><td class="num">0.555</td><td class="num">0.576</td><td class="num">0.382</td><td class="num">6.47 dB</td><td class="num">8.5%</td></tr>
+<tr><td class="song">寧靜谷</td><td class="num">85 → 218</td><td class="num">82.4s → 203.2s</td><td class="num tsi down">55.6</td><td class="num">0.303</td><td class="num">0.297</td><td class="num">0.309</td><td class="num">8.88 dB</td><td class="num">10.7%</td></tr>
 </tbody></table></div>
-<p class="muted"><strong>Secondary lead-in artifact:</strong> v2 also includes a new prelude beat 0 (from 0 s to the first downbeat; its duration can be several seconds, e.g. 5.1 s in <em>何等恩典</em>). Nine candidate edges involve beat 0, and the worst is <em>I Will Sing Hallelujah</em> <code>0 → 469</code>: TSI 26.5, H 0.73, Hctx 0.55, T 0.21, E 28.0 dB, R 127.1%. Excluding all beat-0 edges leaves v2 at pooled TSI <strong>85.43</strong> (p10 70.09; TSI &lt; 70 share 9.9%), so the cluster-coarsening effect remains the primary cause.</p>
+<p class="muted"><strong>Lead-in artifact:</strong> fixed v2 includes a new prelude beat 0 (from 0 s to the first downbeat). 8 candidate edges involve beat 0, and the worst is <em>I Will Sing Hallelujah [我要唱哈利路亞]</em> <code>0 → 469</code>: TSI 26.5, H 0.734, Hctx 0.554, T 0.205, E 27.90 dB, R 127.1%. Excluding all beat-0 edges leaves v2 fixed at pooled mean TSI <strong>88.57</strong> (median 89.96, P10 80.03; TSI &lt; 80 share 10.0%, TSI &lt; 70 share 1.7%), so the prelude beat has limited effect on the aggregate picture.</p>
+<h2>Fix and evidence</h2>
+The previous report evaluated a pre-fix v2 run whose automatic cluster scorer dropped the <code>n_clusters</code> factor and capped the segment/cluster ratio at 4. Worker commit <code>14b3053</code> restored v1 affinity smoothing (time-lag median filter + eigenvector median filter) and uncapped scoring:
+<pre class="code"># pre-fix v2
+cluster_score = silhouette_avg * min(ratio, 4.0) * orphan_scaler
 
-<h2>Root cause and evidence</h2>
-<p>The production v1 clustering score multiplied by cluster count; v2's automatic scorer does not, and caps the segment/cluster ratio:</p>
-<pre class="code"># v1 (production Analysis JSONs)
-cluster_score = n_clusters * silhouette_avg * ratio * orphan_scaler
-
-# v2 (_select_best_clusters)
-cluster_score = silhouette_avg * min(ratio, 4.0) * orphan_scaler</pre>
-<p>This selects far fewer clusters and produces broader <code>(cluster, is, id % 4)</code> candidate groups. Evidence from this dataset:</p>
+# v2 fixed (14b3053; restored v1 affinity smoothing and uncapped scoring)
+cluster_score = n_clusters * silhouette_avg * ratio * orphan_scaler</pre>
+<p>Fixed-v2 clustering returns to the v1 scoring shape, with the candidate rule still <code>(cluster, segment-position, measure-position)</code>. Evidence from this dataset:</p>
 <ul class="method">
-<li>Total automatic clusters fell <strong>440 → 59</strong>; mean per Song <strong>36.7 → 4.9</strong>. Extreme coarsening examples: <em>何等恩典</em> 44 → 3 clusters (TSI 89.7 → 77.8; H 0.148 → 0.398), <em>得勝的歌</em> 48 → 4 (TSI 92.1 → 79.0; R 1.4% → 18.7%), <em>讓讚美飛揚</em> 13 → 2 (TSI 86.8 → 76.4; H 0.143 → 0.352).</li>
-<li>Candidate pools changed substantially: only <strong>916 / 6,211</strong> (14.7%) of v1 edges remain in v2 after beat alignment. Fewer candidates did not restore quality: <em>何等恩典</em> has 64 → 57 edges yet TSI drops 89.7 → 77.8; <em>讓讚美飛揚</em> has 958 → 32 edges yet TSI drops 86.8 → 76.4.</li>
-<li>The harsh tail is where listener reports concentrate: pooled p10 TSI falls <strong>80.9 → 69.9</strong>; pooled p90 H roughly doubles <strong>0.212 → 0.436</strong>; pooled p90 Hctx rises <strong>0.221 → 0.374</strong>. The median shifts less (TSI 90.4 → 88.5), so many jumps still sound acceptable while a larger minority are jarring.</li>
-<li>Harmonic/timbral mismatch, rather than only loudness, separates the versions: H and Hctx both worsen more in relative terms than loudness or pulse; timbre shift T and MFCC M also rise. This is consistent with coarse clusters containing different chords/instrumentation.</li>
+<li>Total automatic clusters: <strong>440 → 380</strong>; mean per Song <strong>36.7 → 31.7</strong>.</li>
+<li>Raw candidate edges: <strong>6,211 → 6,959</strong>; eligible edges under the base remaining-weight rule: <strong>6,190 → 6,931</strong>.</li>
+<li>Overlap after beat alignment: <strong>5,688 / 6,211</strong> (<strong>91.6%</strong>) of old edges mapped as <code>(i+1, j+1)</code> are present in fixed-v2 raw candidate pools.</li>
+<li>The candidate rule remains <code>(cluster, segment-position, measure-position)</code>: cluster labels still determine which beats share candidate pools, so restored affinity smoothing and uncapped cluster scoring change both the number of clusters and the transitions offered.</li>
 </ul>
-
 <h2>Method and limitations</h2>
 <ul class="method">
-<li><strong>Corpus:</strong> 12 ready Imported Songs from the demo dataset; v1 = existing production Analysis JSONs from R2 (legacy worker); v2 = new worker <code>InfiniteJukebox</code> output on the same downloaded MP3s.</li>
-<li><strong>Audio features:</strong> librosa on trimmed mono 22.05 kHz, hop 512: 12-bin CQT chroma (6 octaves, 36 bins/octave), 64-band log-mel (40–8000 Hz, <code>n_fft=2048</code>), 20 MFCCs, RMS. Beat feature = median over frames in <code>[start, start+duration)</code>; RMS dB = <code>20·log10(mean RMS)</code>.</li>
-<li><strong>Alignment:</strong> v2 emits one extra prelude beat (beat 0); old beat <code>i</code> maps to new beat <code>i+1</code>. Shared acoustic descriptors use the new beat grid so the v1/v2 comparison isolates clustering/candidate selection; per-version beat durations are used for R. 5,654 / 5,667 aligned starts differ by under 1 ms; max difference 58 ms in <em>寧靜谷</em>.</li>
-<li><strong>Edge sets:</strong> all <code>jump_candidates</code> entries are evaluated for the pooled table; the base remaining-weighted table applies min jump 2 bars = 8 beats and excludes the final 4 beats (the engine's effective crossfade suffix with no lyrics/sections), then weights by <code>(N − j)²</code>. It is a base-weight approximation, not an exact simulation: landing-fatigue decay, jump probability (0.45), jump-spacing cooldown, Jump-Back-Zone direction rules, and the stochastic draw are not modeled. Lyric/Song Section preferences are absent in the demo.</li>
+<li><strong>Corpus:</strong> 12 ready Imported Songs from the demo dataset; v1 legacy = existing production Analysis JSONs in <code>data/old</code> (legacy worker); v2 fixed = new worker <code>InfiniteJukebox</code> output after commit <code>14b3053</code> in <code>data/new</code>, run on the same downloaded MP3s.</li>
+<li><strong>Audio features:</strong> librosa on trimmed mono 22.05 kHz, hop 512: 12-bin CQT chroma (6 octaves, 36 bins/octave), 64-band log-mel (40–8000 Hz, <code>n_fft=2048</code>), 20 MFCCs (coefficients 1–19 z-scored per Song), RMS. Beat feature = median over frames in <code>[start, start+duration)</code>; RMS dB = <code>20·log10(mean RMS)</code>.</li>
+<li><strong>Alignment:</strong> v2 fixed emits one extra prelude beat (beat 0); old beat <code>i</code> maps to new beat <code>i+1</code>. Shared acoustic descriptors use the new beat grid so the v1/v2 fixed comparison isolates clustering/candidate selection; per-version beat durations are used for R. 5,654 / 5,667 aligned starts differ by under 1 ms; max difference 58 ms in <em>寧靜谷</em>. The extra prelude beat 0 is included in raw aggregates and reported separately.</li>
+<li><strong>Edge sets:</strong> all <code>jump_candidates</code> entries are evaluated for the pooled table; the base remaining-weighted table applies min jump 2 bars = 8 beats and excludes the final 4 beats (the engine's effective crossfade suffix with no lyrics/sections), then weights by <code>(N − j)²</code>. It is a base-weight approximation, not an exact simulation: landing-fatigue decay, jump probability (0.45), jump-spacing cooldown, Jump-Back-Zone direction rules, and the stochastic draw are not modeled. Lyric/Song Section preferences are absent in the demo. Raw edge totals: <strong>6,211</strong> v1 and <strong>6,959</strong> v2 fixed; fixed-v2 beat-0 edges are included in raw aggregates and reported separately above.</li>
 <li><strong>Proxy limitation:</strong> these are acoustic continuity metrics, not a subjective listening study; equal TSI weights and the 12 dB / 25% saturation points are a transparent design choice. They are intended to rank transition risk, not to assign a perceptual absolute score. Beat-level features do not model melody continuation or lyrics.</li>
 </ul>
-
-<p class="footer-note">Report data: <code>docs/reports/clustering-transition-smoothness.json</code> · HTML: <code>docs/reports/clustering-transition-smoothness.html</code>. Candidate edge counts use raw <code>jump_candidates</code> from each Analysis JSON; v2 beat-0 edges are included in aggregates (and reported separately above).</p>
+<p class="footer-note">Report data: <a href="clustering-transition-smoothness.json">docs/reports/clustering-transition-smoothness.json</a> · HTML: <a href="clustering-transition-smoothness.html">docs/reports/clustering-transition-smoothness.html</a>. Generated by <code>python labs/clustering/generate_transition_report.py</code>. Candidate edge counts use raw <code>jump_candidates</code> from each Analysis JSON; fixed-v2 beat-0 edges are included in raw aggregates and reported separately above.</p>
 </body>
 </html>
