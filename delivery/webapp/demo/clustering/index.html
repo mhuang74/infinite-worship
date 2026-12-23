@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Infinite Worship — Clustering v1 (legacy) / v2 (fixed) Demo</title>
+  <link rel="stylesheet" href="./style.css">
+  <script>
+    // audio.ts guards dev-only logging with process.env.NODE_ENV.
+    window.process = { env: { NODE_ENV: 'production' } };
+  </script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <strong>Infinite Worship</strong>
+        <span>Clustering v1 (legacy) / v2 (fixed) · infinite playback review</span>
+      </div>
+      <div class="transport">
+        <button id="playBtn" class="primary" disabled>▶ Play</button>
+        <button id="restartBtn" disabled>↺ Restart</button>
+        <button id="forceJumpBtn" disabled title="Jump to a random candidate from the current beat">⇥ Force jump</button>
+        <div class="mode-toggle" role="group" aria-label="Cluster analysis mode">
+          <button id="modeOld" data-mode="old" class="active">v1 (legacy)</button>
+          <button id="modeNew" data-mode="new">v2 (fixed)</button>
+        </div>
+        <span id="status" class="status">Loading songs…</span>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <div>12 Imported Songs</div>
+          <div class="muted">clusters v1 (legacy) → v2 (fixed)</div>
+        </div>
+        <div id="songList" class="song-list"></div>
+      </aside>
+
+      <main class="main">
+        <section class="song-header">
+          <div>
+            <h1 id="songTitle">Choose a song</h1>
+            <div id="songMeta" class="muted"></div>
+          </div>
+          <div class="settings">
+            <label>Jump chance <output id="jumpChanceVal">45%</output>
+              <input id="jumpChance" type="range" min="0.15" max="0.85" step="0.05" value="0.45">
+            </label>
+            <label>Min jump spacing <output id="jumpBarsVal">2 bars</output>
+              <input id="jumpBars" type="range" min="1" max="4" step="1" value="2">
+            </label>
+          </div>
+        </section>
+
+        <section id="statCards" class="stats"></section>
+
+        <section class="timeline-card">
+          <div class="track-head">
+            <div>
+              <strong>v1 (legacy) clusters</strong>
+              <span id="oldTrackSummary" class="muted"></span>
+            </div>
+            <span class="track-key"><i class="key-dot"></i> cluster color · click a beat/track to seek</span>
+          </div>
+          <div id="trackOld" class="track" data-mode="old"></div>
+
+          <div class="track-head second">
+            <div>
+              <strong>v2 (fixed) clusters</strong>
+              <span id="newTrackSummary" class="muted"></span>
+            </div>
+            <span class="muted">new output includes one lead-in beat</span>
+          </div>
+          <div id="trackNew" class="track" data-mode="new"></div>
+        </section>
+
+        <section class="details-grid">
+          <div class="panel now-playing">
+            <h2>Current beat</h2>
+            <div id="currentBeat" class="current-beat muted">No beat yet — press Play.</div>
+            <div id="jumpCount" class="jump-count">Jumps: 0</div>
+          </div>
+
+          <div class="panel jump-panel">
+            <h2>Jump log <span class="muted">(actual AudioEngine jumps)</span></h2>
+            <ol id="jumpLog" class="jump-log"><li class="muted">No jumps yet.</li></ol>
+          </div>
+
+          <div class="panel legend-panel">
+            <h2>Cluster legends</h2>
+            <div class="legend-columns">
+              <div>
+                <h3>v1 (legacy) <span id="oldLegendCount" class="muted"></span></h3>
+                <div id="oldLegend" class="legend"></div>
+              </div>
+              <div>
+                <h3>v2 (fixed) <span id="newLegendCount" class="muted"></span></h3>
+                <div id="newLegend" class="legend"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
