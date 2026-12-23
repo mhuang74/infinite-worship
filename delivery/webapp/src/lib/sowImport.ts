@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import {
   S3Client,
   CopyObjectCommand,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { SOW_CATALOG_BPM_BAND } from '@/lib/catalogBand';
@@ -12,9 +13,10 @@ import { parseSongSections } from '@/lib/sections';
 /**
  * Server-only mechanics of the SOW Song Catalog import (#55 resolution, #59):
  * resolve the recording per the #52 auto-pick rule, R2 server-side CopyObject
- * the audio + LRC into IW's own bucket (no bytes transit the BFF), insert the
- * pending Song row, enqueue SQS — or take the dedupe fast path (row `ready`,
- * no SQS) when the hash-keyed Analysis already exists.
+ * the audio + LRC into IW's own bucket (no bytes transit the BFF), optionally
+ * copy the SOW beat_grid.json cache artifact (hash-keyed under beat-grids/),
+ * insert the pending Song row, enqueue SQS — or take the dedupe fast path
+ * (row `ready`, no SQS) when the hash-keyed Analysis already exists.
  *
  * Post-import the system is SOW-free (#55 boundary): the row's URLs point at
  * IW's bucket; the worker is SOW-blind. SOW is known only to this module and
@@ -216,6 +218,57 @@ export function hasAnalysisFor(contentHash: string): Promise<boolean> {
   return r2HeadObject(getR2Config().s3, `analysis/${contentHash}.json`).then((head) => head !== null);
 }
 
+function isNoSuchKeyError(err: unknown): boolean {
+  if (err instanceof Error && (err.name === 'NoSuchKey' || err.name === 'NotFound')) {
+    return true;
+  }
+  if (typeof err !== 'object' || err === null || !('$metadata' in err)) {
+    return false;
+  }
+  const metadata = err.$metadata;
+  return (
+    typeof metadata === 'object' &&
+    metadata !== null &&
+    'httpStatusCode' in metadata &&
+    metadata.httpStatusCode === 404
+  );
+}
+
+/**
+ * Optional hash-keyed beat grid: the worker reads `beat-grids/<content_hash>.json`
+ * from IW's bucket and skips madmom when it validates. Missing or uncopyable
+ * grid artifacts must never fail an import — the worker falls back to madmom.
+ */
+async function copyBeatGrid(
+  s3: S3Client,
+  sourceBucket: string,
+  destinationBucket: string,
+  recording: SowRecording,
+): Promise<void> {
+  const sourceKey = `${recording.hash_prefix}/beat_grid.json`;
+  const destinationKey = `beat-grids/${recording.content_hash}.json`;
+  try {
+    try {
+      await s3.send(new HeadObjectCommand({ Bucket: sourceBucket, Key: sourceKey }));
+    } catch (err) {
+      if (isNoSuchKeyError(err)) {
+        return;
+      }
+      throw err;
+    }
+    await s3.send(
+      new CopyObjectCommand({
+        Bucket: destinationBucket,
+        Key: destinationKey,
+        CopySource: `${sourceBucket}/${sourceKey}`,
+      }),
+    );
+  } catch (err) {
+    // Optional cache artifact: log and let the worker fall back to madmom.
+    console.warn(`import ${recording.content_hash}: beat grid copy skipped`, err);
+  }
+}
+
 /**
  * Server-side copy of the SOW recording's audio + LRC into IW's bucket
  * (#55 amendment): one CopyObjectCommand per object, cross-bucket within
@@ -223,6 +276,8 @@ export function hasAnalysisFor(contentHash: string): Promise<boolean> {
  * maxDuration bump. Destination keys use the single `media/` layout:
  * `media/imp_<hash>` for audio, `media/imp_<hash>.lrc` for lyrics
  * (distinct keys — only the Analysis is hash-shared, per CONTEXT.md).
+ * The optional SOW beat_grid.json is copied to the hash-keyed
+ * `beat-grids/<content_hash>.json` cache key for the Worker to reuse.
  */
 export async function copyRecording(recording: SowRecording): Promise<void> {
   const songId = importSongId(recording.content_hash);
@@ -248,6 +303,7 @@ export async function copyRecording(recording: SowRecording): Promise<void> {
       }),
     );
   }
+  await copyBeatGrid(s3, sourceBucket, bucket, recording);
 }
 
 let iwDbPool: Pool | null = null;
