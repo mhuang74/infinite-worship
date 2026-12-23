@@ -26,7 +26,7 @@ delivery/webapp/        Next.js app: UI + BFF API routes (the only app under del
 delivery/worker/        jukebox Python package + Lambda handler + Dockerfile + tests
 ops/infra/              Terraform (R2, SQS+DLQ, Lambda)
 ops/database/           Neon SQL schema + migrations
-labs/                   Research notebooks (laplacian segmentation, etc.)
+labs/                   Research notebooks and prototypes (clustering demo, legacy remixatron)
 music/                  Sample MP3 assets
 docs/                   ADRs (`docs/adr/`), agent docs, reports
 specs/                  Specifications
@@ -103,7 +103,7 @@ Next.js 15 · React 19 · TypeScript · Tailwind CSS 4 · Web Audio API · waves
 
 The in-repo legacy deletion is done (ADR-0003): `application/backend/`, the
 docker-compose files, `dockerfile*`, `nginx.conf`, and `build.sh` are gone;
-`labs/` is notebooks-only. Remaining decommission steps are cloud-side
+`labs/` holds research notebooks and prototypes only. Remaining decommission steps are cloud-side
 and irreversible — see the checklist in `AGENTS.md`:
 
 - [ ] Delete the legacy public ECR images (`public.ecr.aws/u4p9h6o7/mhuang74/infinite-worship` — 16 images)

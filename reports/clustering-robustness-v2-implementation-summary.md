@@ -88,7 +88,7 @@ Method/caveats recorded in the report:
 
 ## Browser review demo
 
-Added `delivery/webapp/demo/clustering/`:
+Added `labs/clustering/`:
 
 - `index.html`, `style.css`, `app.js` — review UI with all 12 songs, before/after mode toggle, dual cluster timelines, cluster legends with hover highlighting, click-to-seek, linked before/after beat highlight, live current-beat details, actual engine jump log, jump opportunity/force-jump controls, and playback settings.
 - `lib/audio.js`, `lib/sections.js`, `lib/hotLoop.js` — browser ESM compilations of the existing frontend `AudioEngine` and helpers. `index.html` defines `window.process = { env: { NODE_ENV: 'production' } }` before module loading to satisfy `audio.ts` dev-log guards.
@@ -98,7 +98,7 @@ Added `delivery/webapp/demo/clustering/`:
 Run command:
 
 ```bash
-IW_DEMO_DATA=/tmp/iw-demo python delivery/webapp/demo/clustering/server.py
+IW_DEMO_DATA=/tmp/iw-demo python labs/clustering/server.py
 ```
 
 Demo verification: all 12 songs loaded in Chromium with expected old/new beat counts and cluster counts; playback, mode switching, pause/resume, seeking, song switching, and actual engine jump logging were exercised.

@@ -22,7 +22,7 @@ BFF API routes (`src/app/api/`): `POST /uploads`, `GET /songs`, `GET /songs/sear
 - `delivery/worker/` — `jukebox` Python package (`jukebox/remixatron.py`, installable via `pyproject.toml`), `handler.py` Lambda entry, `Dockerfile` (madmom/librosa pins — see gotchas), `test_remixatron.py`
 - `ops/infra/` — Terraform: `r2.tf` (bucket + custom domain + CORS + lifecycle), `sqs.tf` (queue + DLQ + alarm), `worker.tf` (Lambda + ECR); see `ops/infra/README.md`
 - `ops/database/` — `song_schema.sql`, `migrations/` (additive, in filename order)
-- `labs/` — research notebooks only (the old `labs/remixatron` code lives on as `delivery/worker/jukebox`)
+- `labs/` — research notebooks and prototypes: `labs/notebooks/`, `labs/remixatron/` (ported to `delivery/worker/jukebox`), `labs/clustering/` (v1/v2 clustering listening demo; `server.py` serves on 0.0.0.0:8081 with `IW_DEMO_DATA`)
 - `music/` — sample MP3 assets; `REFERENCE/` — vendored third-party source, read-only, never built
 
 Legacy stack deleted (issue #25, commit `fd9c38e`): `application/backend/`, `application/docker-compose*.yml`, `application/dockerfile*`, `application/nginx.conf`, `application/build.sh` are gone; only `delivery/webapp/` remains.
