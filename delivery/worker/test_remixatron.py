@@ -12,6 +12,7 @@ from jukebox.remixatron import (
     _align_beat_cache,
     _build_jump_candidates,
     _cluster_from_synced_features,
+    _cluster_score,
     _combine_affinity,
     _normalized_laplacian,
     _normalize_embedding,
@@ -109,6 +110,28 @@ class TestSegmentStats(unittest.TestCase):
         self.assertEqual(
             InfiniteJukebox._segment_stats_from_labels([0, 0, 1, 1, 2]),
             _segment_stats_from_labels([0, 0, 1, 1, 2]),
+        )
+
+
+class TestClusterScore(unittest.TestCase):
+    def test_cluster_count_is_multiplicative(self):
+        score_3 = _cluster_score(3, 0.5, 2.0, 2)
+        score_6 = _cluster_score(6, 0.5, 2.0, 2)
+        self.assertAlmostEqual(score_3, 3.0)
+        self.assertAlmostEqual(score_6, 6.0)
+
+    def test_ratio_above_four_is_not_capped(self):
+        self.assertAlmostEqual(_cluster_score(10, 0.4, 6.0, 2), 24.0)
+        self.assertAlmostEqual(_cluster_score(10, 0.4, 12.0, 2), 48.0)
+
+    def test_single_beat_orphan_scaler_is_point_eight(self):
+        self.assertAlmostEqual(_cluster_score(4, 0.5, 3.0, 1), 4.8)
+        self.assertAlmostEqual(_cluster_score(4, 0.5, 3.0, 2), 6.0)
+
+    def test_class_alias_matches_module_helper(self):
+        self.assertEqual(
+            InfiniteJukebox._cluster_score(5, 0.25, 3.0, 1),
+            _cluster_score(5, 0.25, 3.0, 1),
         )
 
 
