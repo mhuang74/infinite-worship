@@ -123,24 +123,20 @@ def _load_audio(filename):
 
 
 def _smooth_affinity(R, size=7):
-    """Median-smooth each upper diagonal of R and mirror it to the lower.
+    """Median-smooth R in the time-lag domain and symmetrize.
 
-    The result is exactly symmetric by construction; the main diagonal is
-    copied unchanged.
+    Matches the v1 smoothing path (zero-padded time-lag median filter,
+    then averaging off-diagonals) which the legacy analysis used. The
+    result is exactly symmetric; the main diagonal is preserved.
     """
     R = np.asarray(R)
     if R.ndim != 2 or R.shape[0] != R.shape[1]:
         raise ValueError("Input matrix must be square for affinity smoothing.")
-    n = R.shape[0]
-    out = np.array(R, dtype=float, copy=True)
-    for offset in range(1, n):
-        diag = np.diagonal(R, offset=offset)
-        smoothed_diag = scipy.ndimage.median_filter(
-            diag, size=size, mode="nearest"
-        )
-        idx = np.arange(n - offset)
-        out[idx, idx + offset] = smoothed_diag
-        out[idx + offset, idx] = smoothed_diag
+    smoothed = librosa.segment.timelag_filter(scipy.ndimage.median_filter)(
+        R, size=(1, size)
+    )
+    out = 0.5 * (smoothed + smoothed.T)
+    np.fill_diagonal(out, np.diagonal(R))
     return out
 
 
@@ -291,6 +287,12 @@ def _combine_affinity(Rf, R_path):
     return A
 
 
+def _cluster_score(n_clusters, silhouette_avg, ratio, min_segment_len):
+    """Score an automatic cluster candidate (v1 formula, uncapped ratio)."""
+    orphan_scaler = 0.8 if min_segment_len == 1 else 1.0
+    return orphan_scaler * n_clusters * silhouette_avg * ratio
+
+
 def _select_best_clusters(evecs, Cnorm, progress=None):
     """Choose the best automatic cluster count and labels."""
     B = evecs.shape[0]
@@ -317,8 +319,9 @@ def _select_best_clusters(evecs, Cnorm, progress=None):
         ratio, min_segment_len = _segment_stats_from_labels(
             cluster_labels.tolist()
         )
-        orphan_scaler = 0.8 if min_segment_len == 1 else 1.0
-        cluster_score = silhouette_avg * min(ratio, 4.0) * orphan_scaler
+        cluster_score = _cluster_score(
+            n_clusters, silhouette_avg, ratio, min_segment_len
+        )
         if cluster_score > best_score:
             best_score = cluster_score
             best_cluster_size = n_clusters
@@ -364,6 +367,7 @@ def _cluster_from_synced_features(Csync, Msync, requested_clusters, progress=Non
     _, evecs = scipy.linalg.eigh(
         L, subset_by_index=[0, k_max - 1], check_finite=True
     )
+    evecs = scipy.ndimage.median_filter(evecs, size=(9, 1))
     Cnorm = np.cumsum(evecs**2, axis=1) ** 0.5
 
     if auto:
@@ -780,11 +784,11 @@ sample_rate: the sample rate from the audio file. Usually 44100 or 48000.
             SUMMARY:
 
                 Candidates are scored by
-                    silhouette_avg * min(segment_ratio, 4.0) * orphan_scaler
-                where orphan_scaler is 0.8 when the candidate contains a
-                one-beat segment, else 1.0. The candidate iteration runs in
-                descending k, so a higher k is preferred only as an exact-tie
-                preference (strict score comparison).
+                    (0.8 if min_segment_len == 1 else 1.0)
+                    * n_clusters * silhouette_avg * segment_ratio
+                with no ratio cap (restored v1 formula). The candidate
+                iteration runs in descending k, so a higher k is preferred
+                only as an exact-tie preference (strict score comparison).
         '''
 
         return _select_best_clusters(evecs, Cnorm, progress=self.__report_progress)
@@ -805,4 +809,5 @@ sample_rate: the sample rate from the audio file. Usually 44100 or 48000.
     _normalized_laplacian = staticmethod(_normalized_laplacian)
     _normalize_embedding = staticmethod(_normalize_embedding)
     _segment_stats_from_labels = staticmethod(_segment_stats_from_labels)
+    _cluster_score = staticmethod(_cluster_score)
     _build_jump_candidates = staticmethod(_build_jump_candidates)
