@@ -63,7 +63,7 @@ export const MAX_REMIX_LEVEL = 0.85;
 export const MIN_SHORTEST_JUMP_BARS = 1;
 export const MAX_SHORTEST_JUMP_BARS = 4;
 export const MIN_CROSSFADE_BARS = 1;
-export const MAX_CROSSFADE_BARS = 4;
+export const MAX_CROSSFADE_BARS = 8;
 export const MIN_JUMP_BACK_ZONE_BARS = 1;
 export const MAX_JUMP_BACK_ZONE_BARS = 16;
 export const MIN_JUMP_BACK_ZONE_LEVEL = 0;
@@ -83,7 +83,7 @@ export interface PlaybackSettings {
 export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = {
   remixLevel: 0.45,
   shortestJumpBars: 2,
-  crossfadeBars: 4,
+  crossfadeBars: 5,
   jumpBackZoneBars: 8,
   jumpBackZoneLevel: 0.9,
   escapeHotLoopAfterMinutes: 3,
@@ -491,9 +491,58 @@ export class AudioEngine {
   }
 
   /**
-   * Longest trailing suffix with no jump-capable departure beat: shortens the
-   * configured nominal crossfade to expose the latest opportunity, never
-   * below one bar (BEATS_PER_BAR beats).
+   * Earliest beat index in `[fromIndex, toIndex]` whose start lies within
+   * `exitWindowSec` of any Line Boundary mapped onto the trimmed analysis
+   * timeline, or null if none. Per boundary the nearest beat wins; an exact
+   * half-way tie chooses the earlier beat. Pure, O(lineTimes · log(beats)).
+   */
+  private findEarliestLyricAlignedBeat(fromIndex: number, toIndex: number): number | null {
+    const alignment = this.lyricAlignment;
+    if (alignment === null) return null;
+    const start = Math.max(0, fromIndex);
+    const end = Math.min(this.beats.length - 1, toIndex);
+    if (start > end) return null;
+    let earliest: number | null = null;
+    for (const lineTime of alignment.lineTimes) {
+      const target = lineTime - alignment.timelineOffsetSec;
+      let lo = start;
+      let hi = end + 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (this.beats[mid].start < target) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      let best: number | null = null;
+      let bestDiff = Infinity;
+      if (lo <= end) {
+        best = lo;
+        bestDiff = Math.abs(this.beats[lo].start - target);
+      }
+      if (lo - 1 >= start) {
+        const earlier = lo - 1;
+        const diff = Math.abs(this.beats[earlier].start - target);
+        if (diff <= bestDiff) {
+          best = earlier;
+          bestDiff = diff;
+        }
+      }
+      if (best !== null && bestDiff <= alignment.exitWindowSec) {
+        if (earliest === null || best < earliest) earliest = best;
+      }
+    }
+    return earliest;
+  }
+
+  /**
+   * Effective crossfade suffix. First shortened exactly as before to expose
+   * the latest jump-capable departure beat (never below one bar), then its
+   * start moves later to the earliest beat within ±`exitWindowSec` of a Line
+   * Boundary inside that jump-permitted suffix — never earlier, so every
+   * jump opportunity is preserved. If no eligible lyric-aligned start exists,
+   * including Songs without Lyrics, only the final one bar is crossfaded.
    */
   private computeEffectiveCrossfade(): number {
     const nominal = this.playbackSettings.crossfadeBars * BEATS_PER_BAR;
@@ -506,13 +555,20 @@ export class AudioEngine {
     const minCrossfade = Math.min(BEATS_PER_BAR, maxCrossfade);
     const zoneStart = Math.max(0, beatCount - this.jumpBackZoneBeats);
     const scanEnd = Math.max(0, beatCount - maxCrossfade);
-    let effective = maxCrossfade;
+    let jumpEffective = maxCrossfade;
     for (let i = beatCount - minCrossfade - 1; i >= scanEnd; i--) {
       if (this.hasJumpOpportunityAt(i, zoneStart)) {
-        effective = Math.max(minCrossfade, Math.min(maxCrossfade, beatCount - i - 1));
+        jumpEffective = Math.max(minCrossfade, Math.min(maxCrossfade, beatCount - i - 1));
         break;
       }
     }
+    const jumpBoundary = beatCount - jumpEffective;
+    const latestAllowedStart = beatCount - minCrossfade;
+    const aligned =
+      this.lyricAlignment !== null
+        ? this.findEarliestLyricAlignedBeat(jumpBoundary, latestAllowedStart)
+        : null;
+    const effective = aligned !== null ? beatCount - aligned : minCrossfade;
     this.effectiveCrossfadeBeats = effective;
     return effective;
   }

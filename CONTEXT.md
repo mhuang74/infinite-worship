@@ -96,7 +96,7 @@ The configured end region of a Song, from `max(0, beatCount − jumpBackZoneBars
 _Avoid_: Song-End Window, ending boost, outro mode
 
 **Crossfade Region**:
-The final effective suffix of a Song, excluded from automatic landings and overlapped into the Song start by the song-end crossfade. Its configured nominal length is `crossfadeBars × 4` beats (1–4 bars); for each Song it is shortened down to no less than 1 bar (4 beats) to expose the latest jump-capable departure beat in the nominal suffix, and playback falls through to it when no earlier landing is eligible. It is derived from a structural per-Song scan that ignores runtime jump-spacing cooldown and Stretch Repeat Cap.
+The final effective suffix of a Song, excluded from automatic landings and overlapped into the Song start by the song-end crossfade. Its configured nominal length is `crossfadeBars × 4` beats (1–8 bars, default 5 bars); for each Song it is first shortened down to no less than 1 bar (4 beats) to expose the latest jump-capable departure beat in the nominal suffix, then its start moves later to the earliest beat within ±0.5 s of a Line Boundary in that remaining suffix. If no eligible lyric-aligned start exists — including Songs without Lyrics — playback crossfades only the final 4 beats (1 bar). Playback falls through to it when no earlier landing is eligible. It is derived from a structural per-Song scan that ignores runtime jump-spacing cooldown and Stretch Repeat Cap.
 _Avoid_: crossfade length, fade beats, effective crossfade
 
 **Earlier-Song Preference**:
