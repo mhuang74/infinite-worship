@@ -56,7 +56,15 @@ COPY prebake_numba_cache.py ${LAMBDA_TASK_ROOT}/
 
 # Prebake the numba JIT cache so cold starts skip the ~20 s of LLVM
 # compilation the first librosa call would otherwise do.
-RUN mkdir -p /tmp/numba_build && \
+#
+# numba's cache index stores (st_mtime, st_size) of the source .py file and
+# rejects the whole index on mismatch. Docker/ECR image tar round-trips floor
+# mtimes to whole seconds (build keeps sub-second precision), which made every
+# Lambda cold start miss despite matching CPU/LLVM cache keys. Floor source
+# mtimes to whole seconds BEFORE prebaking so build-time and runtime stamps
+# both match the runtime's integer mtime.
+RUN python -c "import os; [os.utime(p, (int(os.stat(p).st_atime), int(os.stat(p).st_mtime))) for root in ('/var/lang/lib/python3.11/site-packages', '${LAMBDA_TASK_ROOT}/jukebox') for dp, _, fs in os.walk(root) for p in (os.path.join(dp, f) for f in fs) if p.endswith('.py')]" && \
+    mkdir -p /tmp/numba_build && \
     NUMBA_CACHE_DIR=/tmp/numba_build python ${LAMBDA_TASK_ROOT}/prebake_numba_cache.py && \
     mkdir -p ${LAMBDA_TASK_ROOT}/numba_cache && \
     cp -r /tmp/numba_build/. ${LAMBDA_TASK_ROOT}/numba_cache/ && \
