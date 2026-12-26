@@ -11,6 +11,7 @@ import android.widget.TextView
 import org.infiniteworship.android.model.Song
 import org.infiniteworship.android.seed.SeedInstaller
 import org.infiniteworship.android.seed.SeedSongParser
+import org.infiniteworship.android.visual.GlyphRasterizer
 import java.util.concurrent.Executors
 
 /**
@@ -113,12 +114,24 @@ class MainActivity : Activity() {
                 // Single call: ensureInstalled + parse, reusing the installed seed directory.
                 val seedDir = SeedInstaller.ensureInstalled(applicationContext)
                 val song: Song = SeedSongParser.parse(seedDir)
-                val cjkFamily = Design.resolveCjkTypeface(song.title.take(1).ifEmpty { "齊" })
-                    ?.family ?: "unresolved"
+                val cjkSample = song.title.filter { GlyphRasterizer.isCjk(it) }.ifEmpty { "齊" }
+                val resolved = Design.resolveCjkTypeface(cjkSample)
+                val cjkFamily = resolved?.family ?: "unresolved"
+                val titleGlyphsRendered = if (resolved == null) {
+                    false
+                } else {
+                    val rasterizer = GlyphRasterizer()
+                    try {
+                        cjkSample.all { ch -> rasterizer.rasterize(ch) != null }
+                    } finally {
+                        rasterizer.close()
+                    }
+                }
                 Log.i(
                     TAG,
                     "seed ready id=${song.songId} title=${song.title} sections=${song.sections?.size ?: 0} " +
-                        "cjkTypeface=$cjkFamily dir=${seedDir.absolutePath}",
+                        "cjkTypeface=$cjkFamily titleGlyphsRendered=$titleGlyphsRendered " +
+                        "dir=${seedDir.absolutePath}",
                 )
                 runOnUiThread {
                     statusView.text = "SEED READY · ${song.songId} · ${song.status.wire}"
