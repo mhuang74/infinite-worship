@@ -55,7 +55,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/iw_space_6"
-            android:fontFamily="sans"
+            android:fontFamily="sans-serif"
             android:textColor="@color/iw_muted"
             android:textSize="@dimen/iw_text_help"
             android:lineSpacingMultiplier="1.4" />

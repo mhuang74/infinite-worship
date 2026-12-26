@@ -23,7 +23,7 @@
         <item name="android:fontFamily">monospace</item>
     </style>
     <style name="IW.Text.Sans">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">sans-serif</item>
     </style>
     <style name="IW.Button">
         <item name="android:background">@drawable/iw_btn_ghost</item>
@@ -41,7 +41,7 @@
         <item name="android:gravity">center</item>
         <item name="android:stateListAnimator">@null</item>
     </style>
-    <style name="IW.Button.Primary">
+    <style name="IW.Button.Primary" parent="IW.Button">
         <item name="android:background">@drawable/iw_btn_primary</item>
         <item name="android:textColor">@color/iw_primary_ink</item>
     </style>
@@ -52,7 +52,7 @@
     <style name="IW.Field.Help">
         <item name="android:textColor">@color/iw_muted_2</item>
         <item name="android:textSize">@dimen/iw_text_help</item>
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:lineSpacingMultiplier">1.4</item>
     </style>
     <style name="IW.Section.Heading">

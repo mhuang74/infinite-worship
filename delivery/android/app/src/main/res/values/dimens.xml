@@ -49,10 +49,10 @@
     <dimen name="iw_footer_compact_offset_h">13dp</dimen>
     <dimen name="iw_caption_offset_v">48dp</dimen>
     <dimen name="iw_caption_offset_v_compact">42dp</dimen>
-    <dimen name="iw_caption_max_width_fraction">0.76</dimen>
-    <dimen name="iw_caption_max_width_fraction_small">0.86</dimen>
+    <item type="fraction" name="iw_caption_max_width_fraction">76%</item>
+    <item type="fraction" name="iw_caption_max_width_fraction_small">86%</item>
     <dimen name="iw_chorus_strip_max_width">620dp</dimen>
-    <dimen name="iw_chorus_strip_max_width_fraction">0.72</dimen>
+    <item type="fraction" name="iw_chorus_strip_max_width_fraction">72%</item>
     <dimen name="iw_chorus_char_min_width">30dp</dimen>
     <dimen name="iw_chorus_char_height">32dp</dimen>
     <dimen name="iw_chorus_char_gap">4dp</dimen>
@@ -70,7 +70,7 @@
     <!-- Panel / drawer geometry -->
     <dimen name="iw_panel_width_min">340dp</dimen>
     <dimen name="iw_panel_width_max">400dp</dimen>
-    <dimen name="iw_panel_width_fraction">0.25</dimen>
+    <item type="fraction" name="iw_panel_width_fraction">25%</item>
     <dimen name="iw_panel_header_padding_h">18dp</dimen>
     <dimen name="iw_panel_header_padding_top">18dp</dimen>
     <dimen name="iw_panel_header_padding_bottom">16dp</dimen>
@@ -129,17 +129,17 @@
     <dimen name="iw_text_spectrum_empty">9sp</dimen>
 
     <!-- Letter spacing (em) -->
-    <dimen name="iw_tracking_022">0.22</dimen>
-    <dimen name="iw_tracking_020">0.20</dimen>
-    <dimen name="iw_tracking_018">0.18</dimen>
-    <dimen name="iw_tracking_014">0.14</dimen>
-    <dimen name="iw_tracking_013">0.13</dimen>
-    <dimen name="iw_tracking_012">0.12</dimen>
-    <dimen name="iw_tracking_011">0.11</dimen>
-    <dimen name="iw_tracking_010">0.10</dimen>
-    <dimen name="iw_tracking_008">0.08</dimen>
-    <dimen name="iw_tracking_006">0.06</dimen>
-    <dimen name="iw_tracking_004">0.04</dimen>
+    <item type="fraction" name="iw_tracking_022">0.22</item>
+    <item type="fraction" name="iw_tracking_020">0.20</item>
+    <item type="fraction" name="iw_tracking_018">0.18</item>
+    <item type="fraction" name="iw_tracking_014">0.14</item>
+    <item type="fraction" name="iw_tracking_013">0.13</item>
+    <item type="fraction" name="iw_tracking_012">0.12</item>
+    <item type="fraction" name="iw_tracking_011">0.11</item>
+    <item type="fraction" name="iw_tracking_010">0.10</item>
+    <item type="fraction" name="iw_tracking_008">0.08</item>
+    <item type="fraction" name="iw_tracking_006">0.06</item>
+    <item type="fraction" name="iw_tracking_004">0.04</item>
 
     <!-- Motion timings (ms): spec §1; ease is cubic-bezier(0.22, 1, 0.36, 1) -->
     <integer name="iw_motion_button_ms">160</integer>
