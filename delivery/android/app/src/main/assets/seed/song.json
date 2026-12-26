@@ -1,0 +1,45 @@
+{
+  "song_id": "imp_3e495368abcf8207f55272b96b26a66a3e22359b3e4f2a9621248fd40dc46364",
+  "title": "齊來讚美",
+  "composer": "游智婷",
+  "lyricist": "鄭懋柔",
+  "album_name": "從心合一",
+  "musical_key": "F",
+  "content_hash": "3e495368abcf8207f55272b96b26a66a3e22359b3e4f2a9621248fd40dc46364",
+  "duration": 216.23582,
+  "status": "ready",
+  "audio_file": "audio.mp3",
+  "analysis_file": "analysis.json",
+  "lyrics_file": "lyrics.lrc",
+  "failure_reason": null,
+  "source": "sow",
+  "sow_recording_id": "3e495368abcf8207f55272b96b26a66a3e22359b3e4f2a9621248fd40dc46364",
+  "sections": [
+    {
+      "label": "verse 1",
+      "start": 29.56,
+      "end": 56.29
+    },
+    {
+      "label": "chorus",
+      "start": 56.29,
+      "end": 105.19
+    },
+    {
+      "label": "verse 2",
+      "start": 105.19,
+      "end": 131.48
+    },
+    {
+      "label": "chorus",
+      "start": 131.48,
+      "end": 157.8
+    },
+    {
+      "label": "chorus",
+      "start": 157.8,
+      "end": 184.1
+    }
+  ],
+  "created_at": "2026-12-24T02:17:50.577Z"
+}

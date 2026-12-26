@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenDesign favicon: 32x32 #05070b, cyan ring r=9, amber center dot r=3. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <path android:fillColor="#05070b" android:pathData="M0,0 H32 V32 H0 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#45e6ff"
+        android:strokeWidth="1.5"
+        android:pathData="M16,7 A9,9 0 1,1 15.999,7 Z" />
+    <path
+        android:fillColor="#ffb84d"
+        android:pathData="M16,13 A3,3 0 1,1 15.999,13 Z" />
+</vector>

@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenDesign geometry, spacing, shadow, focus, and type scale tokens (px -> dp/sp). -->
+<resources>
+    <!-- Surfaces / geometry -->
+    <dimen name="iw_radius">2dp</dimen>
+    <dimen name="iw_border">1dp</dimen>
+    <dimen name="iw_focus_outline_width">1dp</dimen>
+    <dimen name="iw_focus_outline_offset">2dp</dimen>
+    <dimen name="iw_press_translate">1dp</dimen>
+    <dimen name="iw_panel_shadow_offset_x">-20dp</dimen>
+    <dimen name="iw_panel_shadow_blur">44dp</dimen>
+    <dimen name="iw_drawer_shadow_offset_x">-24dp</dimen>
+    <dimen name="iw_drawer_shadow_blur">60dp</dimen>
+    <dimen name="iw_toast_padding_h">13dp</dimen>
+    <dimen name="iw_toast_padding_v">10dp</dimen>
+    <dimen name="iw_toast_offset">20dp</dimen>
+    <dimen name="iw_toast_max_width">360dp</dimen>
+
+    <!-- Spacing rhythm -->
+    <dimen name="iw_space_2">2dp</dimen>
+    <dimen name="iw_space_3">3dp</dimen>
+    <dimen name="iw_space_4">4dp</dimen>
+    <dimen name="iw_space_5">5dp</dimen>
+    <dimen name="iw_space_6">6dp</dimen>
+    <dimen name="iw_space_7">7dp</dimen>
+    <dimen name="iw_space_8">8dp</dimen>
+    <dimen name="iw_space_9">9dp</dimen>
+    <dimen name="iw_space_10">10dp</dimen>
+    <dimen name="iw_space_11">11dp</dimen>
+    <dimen name="iw_space_12">12dp</dimen>
+    <dimen name="iw_space_13">13dp</dimen>
+    <dimen name="iw_space_14">14dp</dimen>
+    <dimen name="iw_space_15">15dp</dimen>
+    <dimen name="iw_space_16">16dp</dimen>
+    <dimen name="iw_space_18">18dp</dimen>
+    <dimen name="iw_space_20">20dp</dimen>
+    <dimen name="iw_space_24">24dp</dimen>
+
+    <!-- HUD / footer / caption geometry -->
+    <dimen name="iw_hud_min_height">64dp</dimen>
+    <dimen name="iw_hud_padding_h">20dp</dimen>
+    <dimen name="iw_hud_padding_v">12dp</dimen>
+    <dimen name="iw_hud_gap">24dp</dimen>
+    <dimen name="iw_hud_compact_padding_h">13dp</dimen>
+    <dimen name="iw_hud_compact_padding_v">9dp</dimen>
+    <dimen name="iw_hud_compact_gap">7dp</dimen>
+    <dimen name="iw_footer_offset_h">20dp</dimen>
+    <dimen name="iw_footer_offset_v">14dp</dimen>
+    <dimen name="iw_footer_compact_offset_h">13dp</dimen>
+    <dimen name="iw_caption_offset_v">48dp</dimen>
+    <dimen name="iw_caption_offset_v_compact">42dp</dimen>
+    <dimen name="iw_caption_max_width_fraction">0.76</dimen>
+    <dimen name="iw_caption_max_width_fraction_small">0.86</dimen>
+    <dimen name="iw_chorus_strip_max_width">620dp</dimen>
+    <dimen name="iw_chorus_strip_max_width_fraction">0.72</dimen>
+    <dimen name="iw_chorus_char_min_width">30dp</dimen>
+    <dimen name="iw_chorus_char_height">32dp</dimen>
+    <dimen name="iw_chorus_char_gap">4dp</dimen>
+    <dimen name="iw_chorus_space_width">8dp</dimen>
+    <dimen name="iw_live_dot_size">5dp</dimen>
+    <dimen name="iw_divider_height">10dp</dimen>
+    <dimen name="iw_btn_min_height">38dp</dimen>
+    <dimen name="iw_btn_compact_min_height">32dp</dimen>
+    <dimen name="iw_btn_padding_h">12dp</dimen>
+    <dimen name="iw_btn_padding_v">8dp</dimen>
+    <dimen name="iw_btn_compact_padding_h">8dp</dimen>
+    <dimen name="iw_btn_compact_padding_v">6dp</dimen>
+    <dimen name="iw_touch_target">44dp</dimen>
+
+    <!-- Panel / drawer geometry -->
+    <dimen name="iw_panel_width_min">340dp</dimen>
+    <dimen name="iw_panel_width_max">400dp</dimen>
+    <dimen name="iw_panel_width_fraction">0.25</dimen>
+    <dimen name="iw_panel_header_padding_h">18dp</dimen>
+    <dimen name="iw_panel_header_padding_top">18dp</dimen>
+    <dimen name="iw_panel_header_padding_bottom">16dp</dimen>
+    <dimen name="iw_panel_body_padding_h">18dp</dimen>
+    <dimen name="iw_panel_body_padding_bottom">18dp</dimen>
+    <dimen name="iw_panel_section_padding_v">18dp</dimen>
+    <dimen name="iw_drawer_width_max">390dp</dimen>
+    <dimen name="iw_slider_height">24dp</dimen>
+    <dimen name="iw_slider_thumb_size">12dp</dimen>
+    <dimen name="iw_slider_thumb_size_touch">16dp</dimen>
+    <dimen name="iw_slider_track_height">2dp</dimen>
+    <dimen name="iw_switch_width">40dp</dimen>
+    <dimen name="iw_switch_height">22dp</dimen>
+    <dimen name="iw_switch_knob_size">14dp</dimen>
+    <dimen name="iw_switch_knob_inset">3dp</dimen>
+    <dimen name="iw_beat_meter_height">3dp</dimen>
+    <dimen name="iw_spectrum_height">104dp</dimen>
+    <dimen name="iw_lyrics_input_min_height">76dp</dimen>
+    <dimen name="iw_lyrics_input_max_height">150dp</dimen>
+
+    <!-- Type scale (CSS px -> sp) -->
+    <dimen name="iw_text_brand_eyebrow">9sp</dimen>
+    <dimen name="iw_text_brand_eyebrow_compact">8sp</dimen>
+    <dimen name="iw_text_brand_title">13sp</dimen>
+    <dimen name="iw_text_brand_title_compact">10sp</dimen>
+    <dimen name="iw_text_readout_label">8sp</dimen>
+    <dimen name="iw_text_readout_label_compact">7sp</dimen>
+    <dimen name="iw_text_readout_value">12sp</dimen>
+    <dimen name="iw_text_readout_value_compact">10sp</dimen>
+    <dimen name="iw_text_button">10sp</dimen>
+    <dimen name="iw_text_button_compact">8sp</dimen>
+    <dimen name="iw_text_button_tiny">7.5sp</dimen>
+    <dimen name="iw_text_footer">9sp</dimen>
+    <dimen name="iw_text_footer_small">8sp</dimen>
+    <dimen name="iw_text_caption_label">8sp</dimen>
+    <dimen name="iw_text_caption_char">13sp</dimen>
+    <dimen name="iw_text_caption_char_cjk">18sp</dimen>
+    <dimen name="iw_text_caption_char_worship">68sp</dimen>
+    <dimen name="iw_text_caption_char_cjk_worship">168sp</dimen>
+    <dimen name="iw_text_chorus_char">17sp</dimen>
+    <dimen name="iw_text_chorus_char_touch">20sp</dimen>
+    <dimen name="iw_text_chorus_sep">12sp</dimen>
+    <dimen name="iw_text_panel_eyebrow">8sp</dimen>
+    <dimen name="iw_text_panel_title">15sp</dimen>
+    <dimen name="iw_text_section_heading">9sp</dimen>
+    <dimen name="iw_text_section_meta">8sp</dimen>
+    <dimen name="iw_text_field_label">13sp</dimen>
+    <dimen name="iw_text_input">16sp</dimen>
+    <dimen name="iw_text_help">10sp</dimen>
+    <dimen name="iw_text_chip">9sp</dimen>
+    <dimen name="iw_text_toast">10sp</dimen>
+    <dimen name="iw_text_telemetry_label">8sp</dimen>
+    <dimen name="iw_text_telemetry_value">12sp</dimen>
+    <dimen name="iw_text_worship_brand">9sp</dimen>
+    <dimen name="iw_text_worship_exit">9sp</dimen>
+    <dimen name="iw_text_spectrum_empty">9sp</dimen>
+
+    <!-- Letter spacing (em) -->
+    <dimen name="iw_tracking_022">0.22</dimen>
+    <dimen name="iw_tracking_020">0.20</dimen>
+    <dimen name="iw_tracking_018">0.18</dimen>
+    <dimen name="iw_tracking_014">0.14</dimen>
+    <dimen name="iw_tracking_013">0.13</dimen>
+    <dimen name="iw_tracking_012">0.12</dimen>
+    <dimen name="iw_tracking_011">0.11</dimen>
+    <dimen name="iw_tracking_010">0.10</dimen>
+    <dimen name="iw_tracking_008">0.08</dimen>
+    <dimen name="iw_tracking_006">0.06</dimen>
+    <dimen name="iw_tracking_004">0.04</dimen>
+
+    <!-- Motion timings (ms): spec §1; ease is cubic-bezier(0.22, 1, 0.36, 1) -->
+    <integer name="iw_motion_button_ms">160</integer>
+    <integer name="iw_motion_switch_ms">190</integer>
+    <integer name="iw_motion_drawer_ms">280</integer>
+    <integer name="iw_motion_caption_ms">450</integer>
+    <integer name="iw_motion_worship_fade_out_ms">600</integer>
+    <integer name="iw_motion_worship_fade_in_ms">450</integer>
+    <integer name="iw_motion_toast_ms">180</integer>
+    <integer name="iw_motion_live_pulse_ms">2200</integer>
+    <integer name="iw_worship_auto_hide_ms">3200</integer>
+
+    <!-- Adaptive breakpoints (dp): spec §6 -->
+    <integer name="iw_breakpoint_panel_dp">1024</integer>
+    <integer name="iw_breakpoint_compact_hud_dp">1280</integer>
+    <integer name="iw_breakpoint_small_dp">600</integer>
+    <integer name="iw_breakpoint_tiny_dp">380</integer>
+</resources>
