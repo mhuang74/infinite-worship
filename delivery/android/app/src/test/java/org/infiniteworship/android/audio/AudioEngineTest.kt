@@ -57,6 +57,7 @@ class AudioEngineTest {
         var pauseCount = 0
         var stopCount = 0
         var cancelCount = 0
+        var failNextStart = false
         val activeVoices = ArrayList<Voice>()
         val allVoices = ArrayList<Voice>()
         val ops = ArrayList<String>()
@@ -95,6 +96,11 @@ class AudioEngineTest {
             startCount++
             renderTime = 0.0
             audibleTime = 0.0
+            if (failNextStart) {
+                failNextStart = false
+                ops.add("start-fail")
+                throw IllegalStateException("renderer start failed")
+            }
             ops.add("start")
         }
 
@@ -662,6 +668,45 @@ class AudioEngineTest {
         val resumedBeats = h.events.drop(eventsBeforePause.size)
         assertEquals(1, resumedBeats.size)
         assertEquals(RecordedEvent.BeatEvent(2, 0.005), resumedBeats.first())
+    }
+
+    @Test
+    fun failedRendererStartRollsBackCursorAndRetryResumesFromSameBeat() {
+        val beats = standardBeats(20)
+        val h = Harness(beats)
+        h.play()
+        h.advanceTo(1200)
+        assertEquals(listOf(0, 1, 2), h.beatEvents().map { it.beatId })
+        h.engine.pause()
+        assertEquals(2, h.engine.currentBeatIndex)
+
+        h.host.failNextStart = true
+        val eventsBeforeFailure = h.events.size
+        val failure = try {
+            h.play()
+            null
+        } catch (e: IllegalStateException) {
+            e
+        }
+        assertNotNull(failure)
+        assertFalse(h.engine.isPlaying)
+        assertEquals(2, h.engine.currentBeatIndex)
+        assertTrue(h.host.activeVoices.isEmpty())
+        assertEquals(0, h.host.pendingAudibleDispatchCount)
+        assertEquals(eventsBeforeFailure, h.events.size)
+
+        // Retry starts from the restored audible beat at a fresh timeline origin.
+        val voicesAfterFailure = h.host.allVoices.size
+        h.play()
+        assertTrue(h.engine.isPlaying)
+        val retried = h.host.allVoices.drop(voicesAfterFailure)
+        assertTrue(retried.isNotEmpty())
+        assertEquals(frames(0.0), retried.first().timelineStartFrame)
+        assertEquals(frames(beats[2].start), retried.first().sourceStartFrame)
+        h.advanceBy(5)
+        val afterRetry = h.events.drop(eventsBeforeFailure)
+        assertEquals(1, afterRetry.size)
+        assertEquals(RecordedEvent.BeatEvent(2, 0.005), afterRetry.first())
     }
 
     @Test

@@ -170,8 +170,9 @@ class AudioEngine(
         pendingBeatIntervals.clear()
         lastTrackedAudibleFrame = null
         beatTimeline.clear()
+        val startCursor = beatCursor
         nextBeatTime = host.renderSec()
-        policy.resetStretchRepeats(beatCursor)
+        policy.resetStretchRepeats(startCursor)
         scheduleNextBeat()
         try {
             host.startRenderer()
@@ -180,6 +181,12 @@ class AudioEngine(
             cancelTimers()
             host.cancelVoices()
             host.flushVoices()
+            beatCursor = startCursor
+            nextBeatTime = 0.0
+            beatTimeline.clear()
+            pendingBeatIntervals.clear()
+            lastTrackedAudibleFrame = null
+            policy.resetStretchRepeats(startCursor)
             throw e
         }
     }

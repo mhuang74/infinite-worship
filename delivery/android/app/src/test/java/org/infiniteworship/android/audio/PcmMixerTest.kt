@@ -308,9 +308,9 @@ class PcmMixerTest {
         }
         val source = MemoryPcmSource(rate, samples)
         val delta = estimateLeadingSilenceOffset(source)
-        // The first 1024-sample frame overlapping the tone starts up to one
-        // 512-sample hop (~10.7 ms at 48 kHz) before the true onset.
-        assertTrue("delta=$delta", delta >= 0.97 && delta <= 1.01)
+        // 48000 onset -> first 1024-sample window containing it starts at
+        // 47104 (92 * 512 hop): exact 512-sample granularity.
+        assertEquals(47104.0 / 48000.0, delta, 0.0)
 
         // Exact-zero / all-silence sources short-circuit to 0.
         assertEquals(0.0, estimateLeadingSilenceOffset(MemoryPcmSource(rate, ShortArray(rate * 2))), 0.0)
