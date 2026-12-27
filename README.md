@@ -1,6 +1,6 @@
 # Infinite Worship
 
-A web app that plays worship songs as a seamless, endless remix: it analyzes a song's musical structure, then jumps probabilistically between acoustically similar beats while keeping playback musically coherent — forever.
+I built this project to enjoy mini worship nights right in my own room. Infinite Worship app plays worship songs as a seamless, endless remix: it analyzes a song's musical structure, then jumps probabilistically between acoustically similar beats while keeping playback musically coherent — forever.
 
 ## Architecture
 
