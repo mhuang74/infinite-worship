@@ -53,6 +53,8 @@ class ActivityShell(
     var onHudSettings: (() -> Unit)? = null
     var onHudWorship: (() -> Unit)? = null
     var onControlsToggle: (() -> Unit)? = null
+    var onSheetOpened: ((SheetKind) -> Unit)? = null
+    var onSheetClosed: ((SheetKind) -> Unit)? = null
 
     var onPlayPause: (() -> Unit)? = null
     var onRestart: (() -> Unit)? = null
@@ -79,6 +81,8 @@ class ActivityShell(
     private var drawerMode = true
     private var panelOpen = false
     private var sheetOpener: View? = null
+    private var catalogEnabled = true
+    private var activeSheetCallback: SheetKind? = null
     private var contentRightInsetPx = 0
 
     private var baseHudRightMargin = 0
@@ -678,6 +682,8 @@ class ActivityShell(
 
     fun openSheet(kind: SheetKind) {
         if (worshipActive) return
+        if (kind == SheetKind.CATALOG && !catalogEnabled) return
+        if (activeSheetCallback != null && activeSheetCallback != kind) notifySheetClosed()
         sheetOpener = when (kind) {
             SheetKind.LIBRARY -> libraryButton
             SheetKind.CATALOG -> catalogButton
@@ -713,6 +719,8 @@ class ActivityShell(
         }
         updateControlsState()
         sheetHost.focusClose()
+        activeSheetCallback = kind
+        onSheetOpened?.invoke(kind)
     }
 
     fun closeSheet() {
@@ -721,6 +729,7 @@ class ActivityShell(
 
     private fun closeSheet(returnFocus: Boolean) {
         if (!sheetHost.isOpen()) return
+        notifySheetClosed()
         val sideMode = !drawerMode
         sheetHostFrame.animate().cancel()
         val target = sheetHostWidthPx().toFloat()
@@ -762,6 +771,7 @@ class ActivityShell(
     }
 
     private fun hideSheetImmediate(restorePanel: Boolean) {
+        notifySheetClosed()
         sheetHostFrame.animate().cancel()
         sheetHost.close()
         sheetHostFrame.visibility = View.GONE
@@ -921,6 +931,14 @@ class ActivityShell(
         worshipCaptionChar.maxWidth = maxWidth
     }
 
+    fun setCatalogEnabled(enabled: Boolean) {
+        if (catalogEnabled == enabled) return
+        catalogEnabled = enabled
+        catalogButton.isEnabled = enabled
+        catalogButton.visibility = if (enabled) View.VISIBLE else View.GONE
+        if (!enabled && sheetHost.currentKind() == SheetKind.CATALOG) closeSheet()
+    }
+
     fun handleBack(): Boolean {
         if (worshipActive) {
             onExitWorship?.invoke()
@@ -983,6 +1001,9 @@ class ActivityShell(
     }
 
     fun destroy() {
+        activeSheetCallback = null
+        onSheetOpened = null
+        onSheetClosed = null
         handler.removeCallbacksAndMessages(null)
         toastView.animate().cancel()
         panelHost.animate().cancel()
@@ -991,6 +1012,12 @@ class ActivityShell(
         worshipBrandView.animate().cancel()
         worshipExitButton.animate().cancel()
         worshipCaptionHost.animate().cancel()
+    }
+
+    private fun notifySheetClosed() {
+        val kind = activeSheetCallback ?: return
+        activeSheetCallback = null
+        onSheetClosed?.invoke(kind)
     }
 
     private fun togglePanel() {

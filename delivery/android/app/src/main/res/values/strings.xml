@@ -154,4 +154,25 @@
     <string name="iw_library_select_aria">Play %1$s</string>
     <string name="iw_error_load_failed">Could not load song.</string>
     <string name="iw_error_remove_failed">Could not remove song.</string>
+
+    <!-- Catalog sheet (issue #95) -->
+    <string name="iw_catalog_search_hint">Search catalog (title, pinyin, composer, album)…</string>
+    <string name="iw_catalog_search_aria">Search catalog</string>
+    <string name="iw_catalog_loading">Loading catalog…</string>
+    <string name="iw_catalog_refreshing">Refreshing…</string>
+    <string name="iw_catalog_count">%1$d SONGS</string>
+    <string name="iw_catalog_empty">The catalog is empty right now.</string>
+    <string name="iw_catalog_no_match">No catalog songs match \"%1$s\".</string>
+    <string name="iw_catalog_retry_aria">Retry loading catalog</string>
+    <string name="iw_catalog_add">Add to Library</string>
+    <string name="iw_catalog_importing">Importing…</string>
+    <string name="iw_catalog_analyzing">Analyzing…</string>
+    <string name="iw_catalog_playing">Playing</string>
+    <string name="iw_catalog_loading_song">LOADING…</string>
+    <string name="iw_catalog_failed">FAILED</string>
+    <string name="iw_catalog_preview_fallback">No synced lyrics preview available.</string>
+    <string name="iw_catalog_add_aria">Add %1$s to your Library</string>
+    <string name="iw_catalog_play_aria">Play %1$s</string>
+    <string name="iw_catalog_key_format">KEY %1$s</string>
+    <string name="iw_catalog_failure_fallback">Analysis failed.</string>
 </resources>
