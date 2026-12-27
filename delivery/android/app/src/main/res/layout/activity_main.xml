@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Placeholder stage shell (issue #85): OpenDesign background + frozen tokens,
-  seed status line. Issue #93 replaces the placeholder with the full shell.
+  Placeholder stage shell (issue #85/#91): OpenDesign background + frozen
+  tokens, seed status line, and provisional playback transport controls.
+  Issue #93 replaces the placeholder with the full shell.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
@@ -59,5 +60,39 @@
             android:textColor="@color/iw_muted"
             android:textSize="@dimen/iw_text_help"
             android:lineSpacingMultiplier="1.4" />
+
+        <LinearLayout
+            android:id="@+id/transportRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/iw_space_20"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/playPauseButton"
+                style="@style/IW.Button.Primary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/iw_play"
+                android:contentDescription="@string/iw_play" />
+
+            <Button
+                android:id="@+id/restartButton"
+                style="@style/IW.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/iw_space_6"
+                android:text="@string/iw_restart"
+                android:contentDescription="@string/iw_restart" />
+
+            <Button
+                android:id="@+id/stopButton"
+                style="@style/IW.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/iw_space_6"
+                android:text="@string/iw_stop"
+                android:contentDescription="@string/iw_stop" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

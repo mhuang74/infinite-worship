@@ -59,6 +59,7 @@
     <string name="iw_section_playback">Playback</string>
     <string name="iw_play">Play</string>
     <string name="iw_pause">Pause</string>
+    <string name="iw_stop">Stop</string>
     <string name="iw_restart">Restart</string>
     <string name="iw_worship_mode">Worship Mode</string>
     <string name="iw_clear_trace">Clear Trace</string>
