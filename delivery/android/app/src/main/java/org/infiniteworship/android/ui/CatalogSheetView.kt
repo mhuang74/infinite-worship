@@ -395,9 +395,14 @@ class CatalogSheetView(context: Context) : LinearLayout(context) {
         val song = row.song
         return when (row.state) {
             CatalogRowState.NOT_IMPORTED -> {
-                val addEnabled = snapshot.importingHash == null && selectingSongId == null
+                val addEnabled = snapshot.importingHash == null &&
+                    snapshot.pendingHash == null &&
+                    selectingSongId == null
                 primaryButton(context, context.getString(R.string.iw_catalog_add)) {
-                    if (snapshot.importingHash == null && selectingSongId == null) {
+                    if (snapshot.importingHash == null &&
+                        snapshot.pendingHash == null &&
+                        selectingSongId == null
+                    ) {
                         onImportRequested?.invoke(song)
                     }
                 }.apply {

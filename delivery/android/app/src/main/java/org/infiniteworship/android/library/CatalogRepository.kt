@@ -297,7 +297,7 @@ class CatalogRepository(
      */
     fun importSong(song: CatalogSong) {
         if (closed) return
-        if (importingHash != null) return
+        if (importingHash != null || pendingHash != null) return
         val hash = song.contentHash
         val existing = buildCatalogRows(
             songs = songs,
@@ -384,13 +384,16 @@ class CatalogRepository(
         if (closed) return
         librarySongs = librarySnapshot.songs
         val targetId = pendingSongId
+        var terminal = false
         if (targetId != null) {
             val target = librarySnapshot.songs.firstOrNull { it.songId == targetId }
             if (target?.status == SongStatus.READY || target?.status == SongStatus.FAILED) {
                 clearPending()
+                terminal = true
             }
         }
         publish()
+        if (terminal) loadCatalog()
     }
 
     private fun handlePollResult(
@@ -408,27 +411,27 @@ class CatalogRepository(
         result.onSuccess { fetched ->
             library.applyServerSongs(fetched)
             appliedFetched = true
-            if (pendingSongId == targetSongId) {
-                val target = fetched.firstOrNull { it.songId == targetSongId }
-                when {
-                    target == null -> {
-                        missedPolls += 1
-                        if (missedPolls >= MAX_MISSED_POLLS) {
-                            clearPending()
-                            terminal = true
-                        }
-                    }
-                    target.status == SongStatus.READY || target.status == SongStatus.FAILED -> {
+            if (pendingSongId != targetSongId) {
+                // The Library listener already observed the terminal status
+                // and refreshed Catalog; avoid refreshing twice.
+                return
+            }
+            val target = fetched.firstOrNull { it.songId == targetSongId }
+            when {
+                target == null -> {
+                    missedPolls += 1
+                    if (missedPolls >= MAX_MISSED_POLLS) {
                         clearPending()
                         terminal = true
                     }
-                    else -> {
-                        missedPolls = 0
-                    }
                 }
-            } else {
-                // The Library listener already observed the terminal status.
-                terminal = true
+                target.status == SongStatus.READY || target.status == SongStatus.FAILED -> {
+                    clearPending()
+                    terminal = true
+                }
+                else -> {
+                    missedPolls = 0
+                }
             }
         }.onFailure {
             missedPolls += 1

@@ -428,9 +428,15 @@ class CatalogRepositoryTest {
         assertEquals(POLL_INTERVAL_MS, scheduler.active()[0].delayMs)
         drain(queue)
         assertEquals(hashA, repo.currentSnapshot().pendingHash)
+        repo.importSong(songB)
+        assertTrue(queue.isEmpty())
+        assertEquals(listOf(hashA), api.importCalls)
 
+        val catalogBeforeLibraryTerminal = api.catalogCalls
         api.songs = listOf(serverSong("imp_$hashA", SongStatus.READY))
         lib.refreshLibrary()
+        drain(queue)
+        assertEquals(catalogBeforeLibraryTerminal + 1, api.catalogCalls)
         val ready = repo.currentSnapshot()
         assertNull(ready.pendingHash)
         assertEquals(
