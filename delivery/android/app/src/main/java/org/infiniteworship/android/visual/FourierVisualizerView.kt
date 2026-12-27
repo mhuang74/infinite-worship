@@ -192,7 +192,7 @@ class FourierVisualizerView @JvmOverloads constructor(
     private val ribbonPath = Path()
 
     init {
-        isFocusable = true
+        isFocusable = false
         val dash = floatArrayOf(3f * density, 5f * density)
         bridgePaint.pathEffect = DashPathEffect(dash, 0f)
         bridgePaint.strokeWidth = 1f * density

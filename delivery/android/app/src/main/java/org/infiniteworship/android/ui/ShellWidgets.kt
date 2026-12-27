@@ -134,6 +134,10 @@ internal fun applyButtonMetrics(
     val heightPx = dp(context, minHeightDp)
     button.minHeight = heightPx
     button.minimumHeight = heightPx
+    if (minHeightDp >= 44f) {
+        button.minWidth = max(button.minWidth, heightPx)
+        button.minimumWidth = max(button.minimumWidth, heightPx)
+    }
     button.setPadding(
         dp(context, hPadDp),
         dp(context, vPadDp),

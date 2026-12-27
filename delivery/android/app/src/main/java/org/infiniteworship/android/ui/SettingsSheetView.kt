@@ -7,9 +7,11 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.infiniteworship.android.BuildConfig
+import org.infiniteworship.android.Design
 import org.infiniteworship.android.R
 import org.infiniteworship.android.model.PlaybackSettings
 import org.infiniteworship.android.policy.clampPlaybackSettings
@@ -28,6 +30,7 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
 
     private val errorView: TextView
     private val pinSection: LinearLayout
+    private lateinit var changePinButton: Button
 
     private val remixSlider: IwSlider
     private val remixOutput: TextView
@@ -241,6 +244,7 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
         ) {
             onWorshipPinChange?.invoke()
         }
+        changePinButton = changeButton
         applyButtonMetrics(changeButton, 38f, 12f, 8f, 10f, 0.11f)
         section.addView(
             changeButton,
@@ -308,6 +312,7 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
                 gravity = Gravity.CENTER_VERTICAL
                 minHeight = dp(context, 48f)
                 setPadding(0, dp(context, 14f), 0, dp(context, 14f))
+                Design.applyFocusRing(this)
                 setOnClickListener(openUrl(authorUrl))
             },
             LinearLayout.LayoutParams(
@@ -328,6 +333,7 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
                 gravity = Gravity.CENTER_VERTICAL
                 minHeight = dp(context, 48f)
                 setPadding(0, dp(context, 14f), 0, dp(context, 14f))
+                Design.applyFocusRing(this)
                 setOnClickListener(openUrl(webappUrl))
             },
             LinearLayout.LayoutParams(
@@ -447,6 +453,14 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
         for (slider in sliders) {
             slider.setTouchTarget(touch)
         }
+        applyButtonMetrics(
+            changePinButton,
+            if (touch) 44f else 38f,
+            12f,
+            8f,
+            10f,
+            0.11f,
+        )
     }
 
     private fun commit(transform: (PlaybackSettings) -> PlaybackSettings) {
