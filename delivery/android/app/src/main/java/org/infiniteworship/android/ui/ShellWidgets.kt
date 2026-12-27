@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -556,7 +557,11 @@ class IwSlider(context: Context) : View(context) {
     private var progressValue = 0
     private var label = ""
     private var touchMode = false
+    private var tracking = false
     private var dragging = false
+    private var downX = 0f
+    private var downY = 0f
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     var onValueChanged: ((Int) -> Unit)? = null
     var valueLabel: ((Int) -> String)? = null
@@ -678,22 +683,42 @@ class IwSlider(context: Context) : View(context) {
         if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                parent?.requestDisallowInterceptTouchEvent(true)
-                dragging = true
-                updateFromTouch(event.x)
+                // Let an enclosing ScrollView keep vertical drags; only claim
+                // the gesture once horizontal movement beats touch slop.
+                tracking = true
+                dragging = false
+                downX = event.x
+                downY = event.y
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (!tracking) return super.onTouchEvent(event)
+                val dx = kotlin.math.abs(event.x - downX)
+                val dy = kotlin.math.abs(event.y - downY)
+                if (!dragging && dx > touchSlop && dx > dy) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
                 if (dragging) updateFromTouch(event.x)
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (dragging) updateFromTouch(event.x)
-                dragging = false
-                parent?.requestDisallowInterceptTouchEvent(false)
+                if (tracking) {
+                    val dx = kotlin.math.abs(event.x - downX)
+                    val dy = kotlin.math.abs(event.y - downY)
+                    if (dragging) {
+                        updateFromTouch(event.x)
+                    } else if (dx <= touchSlop && dy <= touchSlop) {
+                        updateFromTouch(event.x)
+                    }
+                    tracking = false
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                tracking = false
                 dragging = false
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
