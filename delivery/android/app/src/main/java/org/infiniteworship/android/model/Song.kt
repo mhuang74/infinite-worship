@@ -35,4 +35,5 @@ data class Song(
     val sections: List<SongSection>?,
     val createdAt: String?,
     val seedLocal: Boolean,
+    val composer: String? = null,
 )

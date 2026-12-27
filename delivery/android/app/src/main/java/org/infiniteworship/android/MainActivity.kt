@@ -20,8 +20,11 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import org.infiniteworship.android.audio.PlaybackService
 import org.infiniteworship.android.audio.PlaybackSettingsStore
+import org.infiniteworship.android.library.LibraryListener
+import org.infiniteworship.android.library.LibraryRepository
 import org.infiniteworship.android.model.Beat
 import org.infiniteworship.android.model.JumpEvent
 import org.infiniteworship.android.model.LyricLine
@@ -29,6 +32,7 @@ import org.infiniteworship.android.model.PlaybackSettings
 import org.infiniteworship.android.model.PlaybackState
 import org.infiniteworship.android.model.PlaybackStatus
 import org.infiniteworship.android.model.Song
+import org.infiniteworship.android.model.SongStatus
 import org.infiniteworship.android.policy.clampPlaybackSettings
 import org.infiniteworship.android.policy.parseLrc
 import org.infiniteworship.android.seed.SeedInstaller
@@ -37,6 +41,7 @@ import org.infiniteworship.android.trace.ChorusTrace
 import org.infiniteworship.android.trace.ChorusTraceResolver
 import org.infiniteworship.android.trace.ChorusTraceSource
 import org.infiniteworship.android.ui.ActivityShell
+import org.infiniteworship.android.ui.LibrarySheetView
 import org.infiniteworship.android.ui.SheetKind
 import org.infiniteworship.android.ui.ShortcutRootLayout
 import org.infiniteworship.android.visual.CharacterAdvanceListener
@@ -77,6 +82,14 @@ class MainActivity : Activity() {
 
     private var repository: CharacterRepository? = null
     private var currentSong: Song? = null
+    private var currentLyricsText: String? = null
+    private lateinit var libraryRepository: LibraryRepository
+    private lateinit var librarySheet: LibrarySheetView
+    private var selectionToken = 0
+    private var pendingSwitch: PendingSwitch? = null
+    private val libraryListener = LibraryListener { snapshot ->
+        if (::librarySheet.isInitialized) librarySheet.render(snapshot)
+    }
     private var currentTrace: ChorusTrace? = null
     private var currentChars: List<Int> = emptyList()
     private var currentCharIndex = 0
@@ -148,6 +161,7 @@ class MainActivity : Activity() {
         if (stored.failed) {
             shell.showPlaybackSettingsError(getString(R.string.iw_settings_load_failed))
         }
+        setupLibrary()
         loadSeedAndTrace()
     }
 
@@ -202,6 +216,11 @@ class MainActivity : Activity() {
         prefetchRunnable?.let { mainHandler.removeCallbacks(it) }
         prefetchRunnable = null
         mainHandler.removeCallbacksAndMessages(null)
+        if (::libraryRepository.isInitialized) {
+            libraryRepository.removeListener(libraryListener)
+            libraryRepository.close()
+        }
+        if (::librarySheet.isInitialized) librarySheet.destroy()
         if (::shell.isInitialized) shell.destroy()
         repository?.close()
         repository = null
@@ -389,7 +408,8 @@ class MainActivity : Activity() {
                 val seedDir = SeedInstaller.ensureInstalled(applicationContext)
                 val song = SeedSongParser.parse(seedDir)
                 seedSong = song
-                val lyrics = readSeedLyrics(song)
+                val lyricsText = readLocalLyricsText(song)
+                val lyrics = parseLyricsOrNull(lyricsText)
                 val trace = ChorusTraceResolver.resolve(song.title, song.sections, lyrics)
                 val cjkSample = song.title.filter { org.infiniteworship.android.visual.GlyphRasterizer.isCjk(it) }.ifEmpty { "齊" }
                 val resolved = Design.resolveCjkTypeface(cjkSample)
@@ -403,6 +423,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     currentSong = song
+                    currentLyricsText = lyricsText
                     currentTrace = trace
                     currentChars = trace.chars
                     currentCharIndex = 0
@@ -419,6 +440,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     val fallback = ChorusTraceResolver.resolve("", null, null)
+                    currentLyricsText = null
                     currentTrace = fallback
                     currentChars = fallback.chars
                     currentCharIndex = 0
@@ -435,16 +457,26 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun readSeedLyrics(song: Song): List<LyricLine>? {
-        val path = song.lyricsUrl ?: return null
+    private fun readLocalLyricsText(song: Song?): String? {
+        val path = song?.lyricsUrl?.takeIf { it.isNotBlank() } ?: return null
         return try {
             val file = File(path)
-            if (!file.isFile) return null
-            parseLrc(file.readText(Charsets.UTF_8))
+            if (!file.isFile) null else file.readText(Charsets.UTF_8)
         } catch (_: Exception) {
             null
         }
     }
+
+    private fun parseLyricsOrNull(text: String?): List<LyricLine>? =
+        if (text.isNullOrBlank()) {
+            null
+        } else {
+            try {
+                parseLrc(text)
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     private fun traceSourceLabel(trace: ChorusTrace): String = when (trace.source) {
         ChorusTraceSource.CHORUS_SECTIONS -> getString(R.string.iw_trace_source_chorus, trace.chars.size)
@@ -621,8 +653,9 @@ class MainActivity : Activity() {
 
     fun switchSong(song: Song?, lyricsText: String? = null) {
         currentSong = song
+        currentLyricsText = lyricsText
         generation += 1
-        val lyrics = lyricsText?.let { parseLrc(it) }
+        val lyrics = parseLyricsOrNull(lyricsText)
         val trace = ChorusTraceResolver.resolve(song?.title.orEmpty(), song?.sections, lyrics)
         currentTrace = trace
         currentChars = trace.chars
@@ -651,13 +684,29 @@ class MainActivity : Activity() {
                     pendingPlay = true
                     return
                 }
+                val snapshot = if (::libraryRepository.isInitialized) {
+                    libraryRepository.currentSnapshot()
+                } else {
+                    null
+                }
+                val seedRemoved = isSeedRemovedPersisted()
+                val seedAllowed = !seedRemoved &&
+                    (snapshot == null || !snapshot.initialized ||
+                        snapshot.songs.any {
+                            it.songId == SeedSongParser.SEED_SONG_ID && it.status == SongStatus.READY
+                        })
                 val cached = seedSong
-                if (cached == null) {
-                    shell.showToast(getString(R.string.iw_error_no_song), error = true)
+                if (seedAllowed && cached != null) {
+                    requestNotificationPermissionIfNeeded()
+                    local.loadSong(cached, autoplay = true)
                     return
                 }
-                requestNotificationPermissionIfNeeded()
-                local.loadSong(cached, autoplay = true)
+                val fallback = snapshot?.songs?.firstOrNull { it.status == SongStatus.READY }
+                if (fallback != null) {
+                    selectLibrarySong(fallback)
+                    return
+                }
+                shell.showToast(getString(R.string.iw_error_no_song), error = true)
             }
         }
     }
@@ -707,6 +756,23 @@ class MainActivity : Activity() {
         } else {
             lastErrorMessage = null
         }
+        val pending = pendingSwitch
+        if (pending != null && pending.token == selectionToken) {
+            when (state.status) {
+                PlaybackStatus.PLAYING, PlaybackStatus.PAUSED -> {
+                    if (state.song?.songId == pending.targetSongId) {
+                        pendingSwitch = null
+                        librarySheet.setSelecting(null)
+                    }
+                }
+                PlaybackStatus.ERROR -> {
+                    pendingSwitch = null
+                    librarySheet.setSelecting(null)
+                    restorePreviousAfterFailedSwitch(pending)
+                }
+                PlaybackStatus.IDLE, PlaybackStatus.LOADING -> Unit
+            }
+        }
         updateKeepScreenOn()
     }
 
@@ -729,6 +795,135 @@ class MainActivity : Activity() {
 
     private fun isPowerSave(): Boolean =
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+
+    private fun setupLibrary() {
+        libraryRepository = LibraryRepository.create(applicationContext)
+        librarySheet = LibrarySheetView(this).apply {
+            onRefreshRequested = { libraryRepository.refreshLibrary() }
+            onRetryRequested = { libraryRepository.refreshLibrary() }
+            onSongSelected = { selectLibrarySong(it) }
+            onRemoveConfirmed = { removeLibrarySong(it) }
+        }
+        shell.sheetBody(SheetKind.LIBRARY).apply {
+            removeAllViews()
+            addView(
+                librarySheet,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        libraryRepository.addListener(libraryListener)
+        librarySheet.render(libraryRepository.currentSnapshot())
+        libraryRepository.initialize()
+        libraryRepository.refreshLibrary()
+    }
+
+    private fun isSeedRemovedPersisted(): Boolean =
+        getSharedPreferences(LibraryRepository.PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(LibraryRepository.KEY_SEED_REMOVED, false)
+
+    private fun selectLibrarySong(song: Song) {
+        if (song.status != SongStatus.READY) return
+        val local = service
+        if (local == null) {
+            librarySheet.setSelecting(null)
+            shell.showToast(getString(R.string.iw_error_load_failed), error = true)
+            return
+        }
+        if (local.currentState().status == PlaybackStatus.LOADING) {
+            librarySheet.setSelecting(null)
+            return
+        }
+        selectionToken += 1
+        val token = selectionToken
+        val previousSong = currentSong
+        val previousLyrics = currentLyricsText
+        if (local.currentState().status == PlaybackStatus.PLAYING) {
+            local.pause()
+        }
+        librarySheet.setSelecting(song.songId)
+        libraryRepository.prepareSong(song) { result ->
+            if (isFinishing || isDestroyed) return@prepareSong
+            if (token != selectionToken) return@prepareSong
+            val prepared = result.getOrNull()
+            if (prepared == null) {
+                librarySheet.setSelecting(null)
+                shell.showToast(
+                    result.exceptionOrNull()?.message ?: getString(R.string.iw_error_load_failed),
+                    error = true,
+                )
+                return@prepareSong
+            }
+            val activeService = service
+            if (activeService == null) {
+                librarySheet.setSelecting(null)
+                shell.showToast(getString(R.string.iw_error_load_failed), error = true)
+                return@prepareSong
+            }
+            val lyricsText = readLocalLyricsText(prepared)
+            requestNotificationPermissionIfNeeded()
+            pendingSwitch = PendingSwitch(token, previousSong, previousLyrics, prepared.songId)
+            switchSong(prepared, lyricsText)
+            activeService.loadSong(prepared, autoplay = true)
+        }
+    }
+
+    private fun restorePreviousAfterFailedSwitch(pending: PendingSwitch) {
+        val previous = pending.previousSong
+        if (previous == null) {
+            service?.stop()
+            switchSong(null)
+            return
+        }
+        val lyrics = pending.previousLyricsText ?: readLocalLyricsText(previous)
+        switchSong(previous, lyrics)
+        service?.loadSong(previous, autoplay = false)
+    }
+
+    private fun removeLibrarySong(song: Song) {
+        val local = service
+        val loadedSongId = local?.currentState()?.song?.songId ?: currentSong?.songId
+        if (loadedSongId == song.songId) {
+            selectionToken += 1
+            pendingSwitch = null
+            librarySheet.setSelecting(null)
+            local?.stop()
+            val snapshot = if (::libraryRepository.isInitialized) {
+                libraryRepository.currentSnapshot()
+            } else {
+                null
+            }
+            val seedVisible = seedSong != null &&
+                !isSeedRemovedPersisted() &&
+                song.songId != SeedSongParser.SEED_SONG_ID &&
+                snapshot?.songs?.any {
+                    it.songId == SeedSongParser.SEED_SONG_ID && it.status == SongStatus.READY
+                } == true
+            val fallback = if (seedVisible) seedSong else null
+            switchSong(fallback, readLocalLyricsText(fallback))
+        }
+        librarySheet.setRemoving(song.songId)
+        libraryRepository.removeSong(song) { result ->
+            if (isFinishing || isDestroyed) return@removeSong
+            librarySheet.setRemoving(null)
+            if (result.isFailure) {
+                val message = result.exceptionOrNull()?.message
+                shell.showToast(
+                    if (!message.isNullOrBlank()) message else getString(R.string.iw_error_remove_failed),
+                    error = true,
+                )
+            }
+        }
+    }
+
+    private data class PendingSwitch(
+        val token: Int,
+        val previousSong: Song?,
+        val previousLyricsText: String?,
+        val targetSongId: String,
+    )
 
     companion object {
         private const val TAG = "IW"
