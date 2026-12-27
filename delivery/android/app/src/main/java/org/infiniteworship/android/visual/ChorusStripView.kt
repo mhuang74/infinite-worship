@@ -13,6 +13,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.infiniteworship.android.Design
+import org.infiniteworship.android.R
 import org.infiniteworship.android.trace.ChorusTrace
 import org.infiniteworship.android.trace.ChorusTraceToken
 import org.infiniteworship.android.trace.ChorusTraceTokenKind
@@ -36,6 +37,8 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
         setTextColor(Color.parseColor("#718896"))
         letterSpacing = 0.22f
         gravity = Gravity.CENTER
+        ellipsize = TextUtils.TruncateAt.END
+        maxLines = 1
         text = "NOW TRACING"
     }
     private val captionChar = TextView(context).apply {
@@ -51,18 +54,22 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
     private val captionHost = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         addView(captionLabel)
         addView(captionChar)
     }
 
     private var tokenViews = ArrayList<TextView>()
+    private var punctViews = ArrayList<TextView>()
+    private var spaceViews = ArrayList<View>()
     private var trace: ChorusTrace? = null
     private var activeIndex = 0
     private var collecting = false
     private var currentTitle = ""
     private val cjkTypeface: Typeface =
         Design.resolveCjkTypeface("齊")?.typeface ?: Typeface.create("serif", Typeface.NORMAL)
-    private val touch = (resources.configuration.smallestScreenWidthDp <= 1024) ||
+    private var touchMode = (resources.configuration.smallestScreenWidthDp <= 1024) ||
         resources.configuration.screenWidthDp <= 1024
 
     var onCharacterClick: ((Int) -> Unit)? = null
@@ -88,6 +95,24 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
     /** View containing the caption label and current character. */
     fun captionView(): View = captionHost
 
+    /** Apply compact/drawer touch token dimensions (Story 8). */
+    fun applyTouchMode(touchTargets: Boolean) {
+        if (touchMode == touchTargets) return
+        touchMode = touchTargets
+        tokenViews.forEach { applyCharMetrics(it) }
+        punctViews.forEach { applyPunctMetrics(it) }
+        spaceViews.forEach { applySpaceMetrics(it) }
+        updateActiveViews()
+        requestLayout()
+    }
+
+    /** Bound the caption label/character to the current visible stage width. */
+    fun setCaptionMaxWidth(maxWidthPx: Int) {
+        val bounded = maxWidthPx.coerceAtLeast(dp(80f))
+        captionLabel.maxWidth = bounded
+        captionChar.maxWidth = bounded
+    }
+
     fun setTitle(text: String) {
         currentTitle = text
         updateCaption()
@@ -97,6 +122,8 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
         trace = newTrace
         stripContent.removeAllViews()
         tokenViews.clear()
+        punctViews.clear()
+        spaceViews.clear()
         activeIndex = 0
         collecting = false
         currentTitle = ""
@@ -107,7 +134,7 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
                 setTextColor(Color.parseColor("#718896"))
                 letterSpacing = 0.12f
-                text = "NO CHORUS LOADED"
+                text = context.getString(R.string.iw_stage_no_chorus)
                 setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
             }
             stripContent.addView(empty)
@@ -119,60 +146,93 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
                 ChorusTraceTokenKind.CHAR -> {
                     val button = TextView(context).apply {
                         typeface = cjkTypeface
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (touch) 20f else 17f)
                         gravity = Gravity.CENTER
                         text = token.text
                         isClickable = true
                         isFocusable = true
-                        setPadding(dp(5f), 0, dp(5f), 0)
-                        minWidth = dp(if (touch) 44f else 30f)
-                        minimumHeight = dp(if (touch) 44f else 32f)
                         contentDescription =
                             "Trace character ${token.charIndex + 1} of ${newTrace!!.chars.size}: ${token.text}"
                         setOnClickListener { onCharacterClick?.invoke(token.charIndex) }
                     }
+                    Design.applyFocusRing(button)
                     tokenViews.add(button)
                     stripContent.addView(
                         button,
                         LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
-                            dp(if (touch) 44f else 32f),
+                            dp(if (touchMode) 44f else 32f),
                         ),
                     )
+                    applyCharMetrics(button)
                 }
                 ChorusTraceTokenKind.PUNCT -> {
                     val sep = TextView(context).apply {
                         typeface = cjkTypeface
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                         setTextColor(Color.parseColor("#718896"))
                         alpha = 0.6f
                         text = token.text
                         gravity = Gravity.CENTER
-                        setPadding(dp(2f), 0, dp(2f), 0)
-                        minWidth = dp(12f)
                         contentDescription = null
                     }
                     stripContent.addView(
                         sep,
                         LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
-                            dp(32f),
+                            dp(if (touchMode) 44f else 32f),
                         ).apply { marginStart = dp(4f) },
                     )
+                    punctViews.add(sep)
+                    applyPunctMetrics(sep)
                 }
                 ChorusTraceTokenKind.SPACE -> {
                     val spacer = View(context)
                     stripContent.addView(
                         spacer,
-                        LinearLayout.LayoutParams(dp(8f), dp(32f)).apply {
+                        LinearLayout.LayoutParams(dp(8f), dp(if (touchMode) 44f else 32f)).apply {
                             marginStart = dp(4f)
                         },
                     )
+                    spaceViews.add(spacer)
+                    applySpaceMetrics(spacer)
                 }
             }
         }
         updateActiveViews()
         updateCaption()
+    }
+
+    private fun applyCharMetrics(view: TextView) {
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (touchMode) 20f else 17f)
+        view.setPadding(dp(5f), 0, dp(5f), 0)
+        view.minWidth = dp(if (touchMode) 44f else 30f)
+        view.minimumWidth = dp(if (touchMode) 44f else 30f)
+        view.minimumHeight = dp(if (touchMode) 44f else 32f)
+        val lp = view.layoutParams
+        if (lp != null) {
+            lp.height = dp(if (touchMode) 44f else 32f)
+            view.layoutParams = lp
+        }
+    }
+
+    private fun applyPunctMetrics(view: TextView) {
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        view.setPadding(dp(2f), 0, dp(2f), 0)
+        view.minWidth = dp(if (touchMode) 44f else 12f)
+        view.minimumWidth = dp(if (touchMode) 44f else 12f)
+        view.minimumHeight = dp(if (touchMode) 44f else 32f)
+        val lp = view.layoutParams
+        if (lp != null) {
+            lp.height = dp(if (touchMode) 44f else 32f)
+            view.layoutParams = lp
+        }
+    }
+
+    private fun applySpaceMetrics(view: View) {
+        val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
+        lp.width = dp(8f)
+        lp.height = dp(if (touchMode) 44f else 32f)
+        lp.marginStart = dp(4f)
+        view.layoutParams = lp
     }
 
     fun setActiveIndex(index: Int) {
@@ -237,8 +297,8 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
             "NOW TRACING"
         }
         val current = when {
-            collecting -> "STILL COLLECTING…"
-            total == 0 -> "AWAITING PATH"
+            collecting -> context.getString(R.string.iw_stage_still_collecting)
+            total == 0 -> context.getString(R.string.iw_stage_awaiting)
             currentTitle.isNotEmpty() -> currentTitle
             else -> String(Character.toChars(trace!!.chars[activeIndex]))
         }

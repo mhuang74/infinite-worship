@@ -34,6 +34,7 @@
     <color name="iw_ghost_bg">#73090E16</color><!-- rgba(9, 14, 22, 0.45) -->
     <color name="iw_chip_bg">#B3060A10</color><!-- rgba(6, 10, 16, 0.70) -->
     <color name="iw_telemetry_bg">#94060A10</color><!-- rgba(6, 10, 16, 0.58) -->
+    <color name="iw_beat_meter_track">#2476B3C9</color><!-- rgba(118, 179, 201, 0.14) -->
     <color name="iw_switch_bg">#CC060A10</color><!-- rgba(6, 10, 16, 0.80) -->
     <color name="iw_switch_off_knob">#7F97A6</color>
     <color name="iw_chorus_active_bg">#2945E6FF</color><!-- rgba(69, 230, 255, 0.16) -->

@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.provider.Settings
+import android.view.View
 
 /**
  * Shared OpenDesign contract helpers (v3 §1): typeface resolution and
@@ -57,4 +58,10 @@ object Design {
             Color.green(rgb),
             Color.blue(rgb),
         )
+
+    /** Apply the shared cyan focus-visible foreground outline to a control. */
+    fun applyFocusRing(view: View) {
+        view.foreground = view.context.getDrawable(R.drawable.iw_focus_foreground)?.mutate()
+        view.isFocusable = true
+    }
 }

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Stage root (issue #90): the full-screen Fourier stage, chorus strip/caption,
-  footer telemetry, and temporary host controls are built programmatically by
-  MainActivity. Issue #93 replaces the temporary controls with the full shell.
+  Stage root (issue #90 / #93): the full-screen Fourier stage and the complete
+  OpenDesign Activity shell (HUD, footer/caption, Control Surface, sheets,
+  scrim, and toast) are built programmatically by MainActivity/ActivityShell.
 -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<org.infiniteworship.android.ui.ShortcutRootLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"

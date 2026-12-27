@@ -102,4 +102,18 @@
 
     <!-- Seed Song fallback / stage content -->
     <string name="iw_seed_title">齊來讚美</string>
+
+    <!-- Activity shell additions (issue #93) -->
+    <string name="iw_sheet_placeholder_library">Library songs will appear here.</string>
+    <string name="iw_sheet_placeholder_catalog">Catalog songs will appear here.</string>
+    <string name="iw_sheet_placeholder_settings">Playback settings will appear here.</string>
+    <string name="iw_sheet_close_aria">Close %1$s</string>
+    <string name="iw_worship_placeholder">Worship Mode is coming soon.</string>
+    <string name="iw_state_expanded">Expanded</string>
+    <string name="iw_state_collapsed">Collapsed</string>
+    <string name="iw_play_aria">Play playback</string>
+    <string name="iw_pause_aria">Pause playback</string>
+    <string name="iw_restart_aria">Restart playback</string>
+    <string name="iw_error_no_song">No song loaded.</string>
+    <string name="iw_stage_awaiting">AWAITING PATH</string>
 </resources>
