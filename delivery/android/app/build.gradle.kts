@@ -65,6 +65,12 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        // Keep the large bundled CJK TTC file-backed/mmap-able so Typeface
+        // does not copy ~17 MB into private native heap at first use.
+        noCompress += "ttc"
+    }
+
     testOptions {
         unitTests {
             all {
