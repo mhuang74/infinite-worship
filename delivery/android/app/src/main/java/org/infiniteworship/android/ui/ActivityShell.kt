@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import org.infiniteworship.android.Design
 import org.infiniteworship.android.R
+import org.infiniteworship.android.model.PlaybackSettings
 import org.infiniteworship.android.model.PlaybackStatus
 import org.infiniteworship.android.visual.ChorusStripView
 import org.infiniteworship.android.visual.FourierCharacter
@@ -59,6 +60,7 @@ class ActivityShell(
     var onSpeedChanged: ((Double) -> Unit)? = null
     var onLayersChanged: ((Boolean, Boolean, Boolean) -> Unit)? = null
     var onBeatGlowChanged: ((Boolean) -> Unit)? = null
+    var onPlaybackSettingsChanged: ((PlaybackSettings) -> Unit)? = null
 
     private val density = activity.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
@@ -424,6 +426,7 @@ class ActivityShell(
         )
         sheetHostFrame.visibility = View.GONE
         sheetHost.onCloseRequested = { closeSheet() }
+        sheetHost.onSettingsChanged = { onPlaybackSettingsChanged?.invoke(it) }
 
         // ---- Toast ----
         toastView = monoText(
@@ -542,6 +545,14 @@ class ActivityShell(
 
     fun setSettings(settings: VisualSettings) {
         controlSurface.setSettings(settings)
+    }
+
+    fun setPlaybackSettings(settings: PlaybackSettings) {
+        sheetHost.setPlaybackSettings(settings)
+    }
+
+    fun showPlaybackSettingsError(message: String?) {
+        sheetHost.showSettingsError(message)
     }
 
     fun setChorus(sourceLabel: String, text: String) {

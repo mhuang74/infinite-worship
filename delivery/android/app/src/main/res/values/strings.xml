@@ -116,4 +116,17 @@
     <string name="iw_restart_aria">Restart playback</string>
     <string name="iw_error_no_song">No song loaded.</string>
     <string name="iw_stage_awaiting">AWAITING PATH</string>
+
+    <!-- Settings sheet (issue #96) -->
+    <string name="iw_settings_label_remix_level">Remix Level</string>
+    <string name="iw_settings_label_shortest_jump">Shortest jump</string>
+    <string name="iw_settings_label_crossfade_bars">Cross-fade region length</string>
+    <string name="iw_settings_label_jump_back_zone">Jump-Back Zone</string>
+    <string name="iw_settings_label_jump_back_zone_level">Jump-Back Zone Level</string>
+    <string name="iw_settings_label_escape_hot_loop_after">Escape Hot Loop After</string>
+    <string name="iw_settings_value_percent">%1$d%%</string>
+    <string name="iw_settings_value_bars">%1$d bars</string>
+    <string name="iw_settings_value_minutes">%1$d min</string>
+    <string name="iw_settings_load_failed">Playback settings could not be loaded.</string>
+    <string name="iw_settings_save_failed">Playback settings could not be saved.</string>
 </resources>

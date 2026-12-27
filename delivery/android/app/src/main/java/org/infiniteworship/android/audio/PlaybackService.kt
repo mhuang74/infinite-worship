@@ -381,8 +381,14 @@ class PlaybackService : Service() {
     fun setPlaybackSettings(settings: PlaybackSettings) = onMain {
         val clamped = clampPlaybackSettings(settings)
         currentSettings = clamped
-        PlaybackSettingsStore.save(this, clamped)
         playback?.setPlaybackSettings(clamped)
+        Log.i(
+            TAG,
+            "settings remix=${clamped.remixLevel} shortest=${clamped.shortestJumpBars} " +
+                "crossfade=${clamped.crossfadeBars} jumpBackZone=${clamped.jumpBackZoneBars} " +
+                "jumpBackZoneLevel=${clamped.jumpBackZoneLevel} " +
+                "escapeHotLoopAfterMinutes=${clamped.escapeHotLoopAfterMinutes}",
+        )
     }
 
     // ---- Load/decode -------------------------------------------------------

@@ -21,12 +21,15 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import org.infiniteworship.android.audio.PlaybackService
+import org.infiniteworship.android.audio.PlaybackSettingsStore
 import org.infiniteworship.android.model.Beat
 import org.infiniteworship.android.model.JumpEvent
 import org.infiniteworship.android.model.LyricLine
+import org.infiniteworship.android.model.PlaybackSettings
 import org.infiniteworship.android.model.PlaybackState
 import org.infiniteworship.android.model.PlaybackStatus
 import org.infiniteworship.android.model.Song
+import org.infiniteworship.android.policy.clampPlaybackSettings
 import org.infiniteworship.android.policy.parseLrc
 import org.infiniteworship.android.seed.SeedInstaller
 import org.infiniteworship.android.seed.SeedSongParser
@@ -70,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var shell: ActivityShell
     private lateinit var chorusStrip: ChorusStripView
     private lateinit var settingsStore: VisualSettingsStore
+    private var playbackSettings: PlaybackSettings = PlaybackSettings.DEFAULT
 
     private var repository: CharacterRepository? = null
     private var currentSong: Song? = null
@@ -113,6 +117,7 @@ class MainActivity : Activity() {
             val state = local.currentState()
             lastState = state
             renderPlaybackState(state)
+            local.setPlaybackSettings(playbackSettings)
             if (pendingPlay) {
                 pendingPlay = false
                 handlePlayPause()
@@ -137,6 +142,12 @@ class MainActivity : Activity() {
         stage.setStageActive(false, false)
         shell.applyConfiguration(resources.configuration)
         applySettings(settingsStore.current)
+        val stored = PlaybackSettingsStore.loadResult(applicationContext)
+        playbackSettings = stored.settings
+        shell.setPlaybackSettings(playbackSettings)
+        if (stored.failed) {
+            shell.showPlaybackSettingsError(getString(R.string.iw_settings_load_failed))
+        }
         loadSeedAndTrace()
     }
 
@@ -289,6 +300,7 @@ class MainActivity : Activity() {
         shell.onBeatGlowChanged = { enabled ->
             updateVisualSettings(settingsStore.current.copy(beatGlow = enabled))
         }
+        shell.onPlaybackSettingsChanged = { settings -> updatePlaybackSettings(settings) }
     }
 
     private fun applyEdgeToEdgeAndDarkSystemBars() {
@@ -594,6 +606,17 @@ class MainActivity : Activity() {
     fun updateVisualSettings(settings: VisualSettings) {
         val saved = settingsStore.save(settings)
         applySettings(saved)
+    }
+
+    fun updatePlaybackSettings(settings: PlaybackSettings) {
+        val clamped = clampPlaybackSettings(settings)
+        playbackSettings = clamped
+        shell.setPlaybackSettings(clamped)
+        val saved = PlaybackSettingsStore.save(applicationContext, clamped)
+        shell.showPlaybackSettingsError(
+            if (saved) null else getString(R.string.iw_settings_save_failed),
+        )
+        service?.setPlaybackSettings(clamped)
     }
 
     fun switchSong(song: Song?, lyricsText: String? = null) {

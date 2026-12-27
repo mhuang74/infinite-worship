@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import org.infiniteworship.android.R
+import org.infiniteworship.android.model.PlaybackSettings
 
 /** HUD sheet entry points; bodies are placeholders until #94/#95/#96. */
 enum class SheetKind(val titleRes: Int, val placeholderRes: Int) {
@@ -78,14 +79,16 @@ class SheetFrameView(context: Context, val kind: SheetKind) : LinearLayout(conte
             clipToPadding = false
         }
         bodyLayout = body
-        val placeholder = helpText(context, context.getString(kind.placeholderRes))
-        body.addView(
-            placeholder,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(context, 18f) },
-        )
+        if (kind != SheetKind.SETTINGS) {
+            val placeholder = helpText(context, context.getString(kind.placeholderRes))
+            body.addView(
+                placeholder,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(context, 18f) },
+            )
+        }
         scroll.addView(
             body,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -112,9 +115,13 @@ class SheetFrameView(context: Context, val kind: SheetKind) : LinearLayout(conte
 /** Holds Library/Catalog/Settings frames; only the open one is visible. */
 class SheetHostView(context: Context) : FrameLayout(context) {
     var onCloseRequested: (() -> Unit)? = null
+    var onSettingsChanged: ((PlaybackSettings) -> Unit)? = null
 
     private val frames: Map<SheetKind, SheetFrameView> = SheetKind.values().associateWith { kind ->
         SheetFrameView(context, kind).also { frame -> frame.visibility = View.GONE }
+    }
+    private val settingsView: SettingsSheetView = SettingsSheetView(context).apply {
+        onSettingsChanged = { settings -> this@SheetHostView.onSettingsChanged?.invoke(settings) }
     }
     private var current: SheetKind? = null
 
@@ -123,6 +130,13 @@ class SheetHostView(context: Context) : FrameLayout(context) {
             addView(frame, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             frame.closeButton.setOnClickListener { onCloseRequested?.invoke() }
         }
+        frames.getValue(SheetKind.SETTINGS).bodyLayout.addView(
+            settingsView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
     }
 
     fun open(kind: SheetKind) {
@@ -143,8 +157,17 @@ class SheetHostView(context: Context) : FrameLayout(context) {
 
     fun bodyFor(kind: SheetKind): LinearLayout = frames.getValue(kind).bodyLayout
 
+    fun setPlaybackSettings(settings: PlaybackSettings) {
+        settingsView.setSettings(settings)
+    }
+
+    fun showSettingsError(message: String?) {
+        settingsView.showError(message)
+    }
+
     fun applyLayout(layout: ShellLayout) {
         frames.values.forEach { it.applyLayout(layout) }
+        settingsView.applyLayout(layout)
     }
 
     fun focusClose() {
