@@ -190,6 +190,15 @@ object Json {
         else -> asFiniteDouble(path)
     }
 
+    /** Finite integral JSON number within [Int] range. */
+    fun Any?.asFiniteInt(path: String): Int {
+        val n = asFiniteDouble(path)
+        if (n != Math.floor(n) || n < Int.MIN_VALUE || n > Int.MAX_VALUE) {
+            throw JsonException("$path: expected integer")
+        }
+        return n.toInt()
+    }
+
     fun Any?.asBoolean(path: String): Boolean =
         this as? Boolean ?: throw JsonException("$path: expected boolean")
 }
