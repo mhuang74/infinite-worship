@@ -11,6 +11,7 @@ package org.infiniteworship.android.policy
  */
 const val DEFAULT_HOT_LOOP_WINDOW_SECONDS: Double = 180.0
 const val HOT_LOOP_HALF_SPAN_FRACTION: Double = 0.25
+const val HOT_LOOP_REFRESH_INTERVAL_SECONDS: Double = 1.0
 private const val HALF_SHARE = 0.5
 private const val EPSILON = 1e-9
 
@@ -61,8 +62,46 @@ fun isHotLoopWindow(
     return bestWidth.toDouble() / beatCount < HOT_LOOP_HALF_SPAN_FRACTION
 }
 
+/**
+ * Pure cadence wrapper for web `AudioEngine.recordAudibleTime`: audible slices
+ * accumulate until at least one second has played, then the tracker refresh
+ * runs and the accumulator resets. Keeps [HotLoopTracker.record] itself
+ * non-refreshing so the `hotLoop.ts` port stays exact.
+ */
+class HotLoopAudibleRecorder(
+    val tracker: HotLoopTracker,
+) {
+    private var unrefreshedAudibleSeconds = 0.0
+
+    val isHot: Boolean get() = tracker.isHot
+
+    fun setWindowSeconds(windowSeconds: Double) {
+        tracker.setWindowSeconds(windowSeconds)
+    }
+
+    fun record(beatIndex: Int, seconds: Double) {
+        if (beatIndex < 0 || beatIndex >= tracker.beatCount || !seconds.isFinite() || seconds <= 0.0) return
+        tracker.record(beatIndex, seconds)
+        unrefreshedAudibleSeconds += seconds
+        if (unrefreshedAudibleSeconds >= HOT_LOOP_REFRESH_INTERVAL_SECONDS) {
+            tracker.refresh()
+            unrefreshedAudibleSeconds = 0.0
+        }
+    }
+
+    fun refresh() {
+        tracker.refresh()
+        unrefreshedAudibleSeconds = 0.0
+    }
+
+    fun reset() {
+        unrefreshedAudibleSeconds = 0.0
+        tracker.reset()
+    }
+}
+
 class HotLoopTracker(
-    private val beatCount: Int,
+    val beatCount: Int,
     windowSeconds: Double,
 ) {
     private var windowSeconds: Double = windowSeconds

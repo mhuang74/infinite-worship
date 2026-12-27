@@ -122,6 +122,21 @@ class PlaybackPolicyTest {
             clampPlaybackSettings(PlaybackSettings.DEFAULT.copy(shortestJumpBars = 0.49)).shortestJumpBars,
             0.0,
         )
+        // Largest double below 0.5: JS Math.round returns 0 (floor(x + 0.5) would give 1).
+        assertEquals(
+            1.0,
+            clampPlaybackSettings(
+                PlaybackSettings.DEFAULT.copy(shortestJumpBars = Math.nextDown(0.5)),
+            ).shortestJumpBars,
+            0.0,
+        )
+        assertEquals(
+            1.0,
+            clampPlaybackSettings(
+                PlaybackSettings.DEFAULT.copy(shortestJumpBars = Math.nextDown(1.5)),
+            ).shortestJumpBars,
+            0.0,
+        )
         assertEquals(
             2.0,
             clampPlaybackSettings(PlaybackSettings.DEFAULT.copy(shortestJumpBars = 1.5)).shortestJumpBars,
@@ -1133,6 +1148,39 @@ class PlaybackPolicyTest {
         longer.record(0, Double.NaN)
         longer.refresh()
         assertFalse(longer.isHot)
+    }
+
+    @Test
+    fun hotLoopAudibleRecorderRefreshesAtOneSecondCadence() {
+        val tracker = HotLoopTracker(200, 0.5)
+        val recorder = HotLoopAudibleRecorder(tracker)
+        // 0.9 s across 16 concentrated beats already exceeds the 0.5 s window,
+        // but the one-second refresh cadence has not fired yet.
+        for (slice in concentrated(200, 0, 16, 0.9)) recorder.record(slice.beatIndex, slice.seconds)
+        assertFalse(recorder.isHot)
+        // 0.95 s total still does not refresh.
+        recorder.record(0, 0.05)
+        assertFalse(recorder.isHot)
+        // Crossing 1.0 s refreshes and detects the concentrated window.
+        recorder.record(0, 0.05)
+        assertTrue(recorder.isHot)
+
+        recorder.reset()
+        assertFalse(recorder.isHot)
+
+        // Window change delegates and refreshes immediately.
+        for (slice in concentrated(200, 0, 16, 1.0)) recorder.record(slice.beatIndex, slice.seconds)
+        assertTrue(recorder.isHot)
+        recorder.setWindowSeconds(2.0)
+        assertFalse(recorder.isHot)
+
+        // Invalid slices do not advance the refresh accumulator.
+        recorder.record(-1, 5.0)
+        recorder.record(200, 5.0)
+        recorder.record(0, Double.NaN)
+        recorder.record(0, 0.0)
+        recorder.refresh()
+        assertFalse(recorder.isHot)
     }
 
     @Test

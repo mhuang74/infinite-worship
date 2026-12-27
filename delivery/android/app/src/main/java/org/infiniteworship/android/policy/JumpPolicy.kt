@@ -96,7 +96,16 @@ private fun clampSetting(
     integer: Boolean,
 ): Double {
     if (!value.isFinite()) return fallback
-    val rounded = if (integer) floor(value + 0.5) else value
+    // JS Math.round(x): floor(x + 0.5), except x + 0.5 can round up to the
+    // next integer when x is the largest double just below a half (e.g.
+    // 0.49999999999999994 must round to 0, not 1). Compare the fractional
+    // part directly to preserve that boundary and negative zero handling.
+    val rounded = if (integer) {
+        val whole = floor(value)
+        if (value - whole >= 0.5) whole + 1.0 else whole
+    } else {
+        value
+    }
     return min(max, max(min, rounded))
 }
 
@@ -395,7 +404,7 @@ class PlaybackPolicy(
     }
 
     /**
-     * Candidate filter for automatic jumps (web `getJumpCandidate`'s
+     * Candidate IDs surviving automatic-jump filtering (web `getJumpCandidate`'s
      * `validCandidates`): keeps candidate order, first beat index per id,
      * shortest distance, earlier-only Jump-Back Zone, final effective-crossfade
      * landing exclusion, lyric entry gates outside the zone, and the Stretch
@@ -438,6 +447,10 @@ class PlaybackPolicy(
      * `remainingBeats^2 * sectionFactor * fatigueFactor`. Same Song Section
      * occurrence x20, different occurrence of the same Section Type x5,
      * otherwise x1; Landing Fatigue decays by `0.5^landings`.
+     *
+     * Like web `getJumpCandidate`, the independent departure lyric-exit gate
+     * is applied by [selectJumpCandidate] before calling this method; callers
+     * using weights for display only do not consume a roulette draw.
      */
     fun jumpCandidateWeights(
         fromIndex: Int,

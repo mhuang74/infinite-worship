@@ -136,6 +136,8 @@ fun buildLyricAlignment(
     val lineExtent = min(medianLineGap, 8.0)
 
     val durations = beats.map { it.duration }.sorted()
+    // Guard the empty-beat case explicitly; web's median expression has no
+    // such guard (and would produce NaN for an empty grid).
     val medianBeatDuration = if (durations.isEmpty()) 0.0 else median(durations)
     val entryWindowSec = max(0.5, medianBeatDuration)
 
