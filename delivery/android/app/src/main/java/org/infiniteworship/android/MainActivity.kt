@@ -81,22 +81,6 @@ class MainActivity : Activity() {
     private val thetaBuilder = StringBuilder(16)
     private val fpsBuilder = StringBuilder(8)
     private val traceBuilder = StringBuilder(16)
-    private var telemetryPosted = false
-    private var pendingTheta = 0.0
-    private var pendingActiveK = 0
-    private var pendingFps = 0
-    private var pendingTracePoints = 0
-    private var pendingOmega = 0.0
-    private val telemetryRunnable = Runnable {
-        telemetryPosted = false
-        updateTelemetry(
-            pendingTheta,
-            pendingActiveK,
-            pendingFps,
-            pendingTracePoints,
-            pendingOmega,
-        )
-    }
     private var lastStatusText = ""
     private var lastThetaText = ""
     private var lastFpsText = ""
@@ -432,17 +416,9 @@ class MainActivity : Activity() {
         setStatus("SEED INSTALLING…")
         repository = CharacterRepository()
         stage.onTelemetry = TelemetryListener { theta, activeK, fps, tracePoints, omega ->
-            // Called from the Choreographer callback: store primitives and
-            // format/update TextViews just outside the callback.
-            pendingTheta = theta
-            pendingActiveK = activeK
-            pendingFps = fps
-            pendingTracePoints = tracePoints
-            pendingOmega = omega
-            if (!telemetryPosted) {
-                telemetryPosted = true
-                mainHandler.post(telemetryRunnable)
-            }
+            // Coalesced into the 30 fps draw frame so HUD text updates do not
+            // trigger extra traversals outside the governor.
+            updateTelemetry(theta, activeK, fps, tracePoints, omega)
         }
         stage.onCharacterAdvance = CharacterAdvanceListener { index ->
             onTimelineAdvanced(index)
