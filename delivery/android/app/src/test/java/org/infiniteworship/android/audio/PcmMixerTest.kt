@@ -155,6 +155,53 @@ class PcmMixerTest {
     }
 
     @Test
+    fun fadeInVoiceMatchesExponentialShapeSampleBySample() {
+        val constant = MemoryPcmSource(rate, ShortArray(200) { 10000 })
+        val mixer = PcmMixer(rate)
+        mixer.scheduleVoice(
+            source = constant,
+            sourceStartFrame = 0,
+            frameLength = 100,
+            timelineStartFrame = 0,
+            envelope = PcmMixer.ExponentialEnvelope(0.0001, 1.0, 0, 100),
+        )
+        val out = ShortArray(200)
+        mixer.render(0, 100, out)
+        val envelope = PcmMixer.ExponentialEnvelope(0.0001, 1.0, 0, 100)
+        for (i in 0 until 100) {
+            val expected = (10000 * envelope.gainAt(i.toLong())).roundToInt().coerceIn(-32768, 32767).toShort()
+            assertEquals("frame $i", expected, out[i * 2])
+        }
+        // The last envelope render frame is endFrame - 1 (gain ~= 0.912).
+        assertEquals(
+            (10000 * envelope.gainAt(99L)).roundToInt().toShort().toInt(),
+            out[99 * 2].toInt(),
+        )
+    }
+
+    @Test
+    fun overlappingFadeOutAndFadeInVoicesSumWithTheirGroupEnvelopes() {
+        val constant = MemoryPcmSource(rate, ShortArray(200) { 10000 })
+        val mixer = PcmMixer(rate)
+        val fadeOut = PcmMixer.ExponentialEnvelope(1.0, 0.0001, 0, 100)
+        val fadeIn = PcmMixer.ExponentialEnvelope(0.0001, 1.0, 0, 50)
+        // Two fade-out group voices and two fade-in group voices over the same span.
+        mixer.scheduleVoice(constant, 0, 50, 0, fadeOut)
+        mixer.scheduleVoice(constant, 0, 50, 50, fadeOut)
+        mixer.scheduleVoice(constant, 0, 100, 0, fadeIn)
+        mixer.scheduleVoice(constant, 0, 100, 0, fadeIn)
+        val out = ShortArray(200)
+        mixer.render(0, 100, out)
+        for (i in 0 until 100) {
+            val expected = (10000.0 * (fadeOut.gainAt(i.toLong()) + 2.0 * fadeIn.gainAt(i.toLong())))
+                .roundToInt()
+                .coerceIn(-32768, 32767)
+                .toShort()
+            assertEquals("frame $i", expected, out[i * 2])
+        }
+    }
+
+    @Test
     fun overlappingCrossfadeSumsAndClippingSaturates() {
         val source = MemoryPcmSource(rate, shortArrayOf(20000, 20000, 20000, 20000, 20000, 20000))
         val mixer = PcmMixer(rate)
@@ -247,6 +294,26 @@ class PcmMixerTest {
         assertNull(remaining.getOrNull(1))
         assertNotNull(mixer.scheduleVoice(source, 0, 0, 200))
         assertEquals(1, mixer.voiceCount())
+    }
+
+    @Test
+    fun streamingLeadingSilenceOffsetMatchesSourcePrefix() {
+        // 1 s of 48 kHz silence then a full-scale tone: delta is ~1.0 s.
+        val rate = 48000
+        val frames = rate * 2
+        val samples = ShortArray(frames * 2)
+        for (i in rate until frames) {
+            samples[i * 2] = 20000
+            samples[i * 2 + 1] = -20000
+        }
+        val source = MemoryPcmSource(rate, samples)
+        val delta = estimateLeadingSilenceOffset(source)
+        // The first 1024-sample frame overlapping the tone starts up to one
+        // 512-sample hop (~10.7 ms at 48 kHz) before the true onset.
+        assertTrue("delta=$delta", delta >= 0.97 && delta <= 1.01)
+
+        // Exact-zero / all-silence sources short-circuit to 0.
+        assertEquals(0.0, estimateLeadingSilenceOffset(MemoryPcmSource(rate, ShortArray(rate * 2))), 0.0)
     }
 
     @Test
