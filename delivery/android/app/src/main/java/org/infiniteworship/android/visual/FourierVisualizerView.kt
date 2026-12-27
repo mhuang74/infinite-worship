@@ -462,7 +462,8 @@ class FourierVisualizerView @JvmOverloads constructor(
         if (drawDue) {
             val drawDt = if (lastDrawNs == 0L) dtSeconds else ((frameTimeNanos - lastDrawNs) / 1_000_000_000.0)
             if (drawDt > 0.0001) {
-                fps = fps * 0.92f + (1.0 / drawDt).toFloat() * 0.08f
+                val instantFps = (1.0 / drawDt).toFloat()
+                fps = if (fps <= 0f) instantFps else fps * 0.92f + instantFps * 0.08f
             }
             lastDrawNs = frameTimeNanos
             invalidate()
