@@ -472,7 +472,7 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(context, 7f) },
         )
-        addBodySection(bodyContent, telemetrySection, divider = false)
+        addBodySection(bodyContent, telemetrySection, divider = true)
 
         // 7. Chorus Lyrics (read-only)
         val chorusMetaView = metaText(context, "—")
@@ -524,7 +524,7 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
                 ).apply { topMargin = dp(context, 8f) }
             },
         )
-        addBodySection(bodyContent, chorusSection, divider = true)
+        addBodySection(bodyContent, chorusSection, divider = false)
 
         bodyContent.addView(
             helpText(context, context.getString(R.string.iw_panel_footnote)),
