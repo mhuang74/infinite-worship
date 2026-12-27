@@ -211,13 +211,13 @@ class FourierVisualizerView @JvmOverloads constructor(
                 if (!wasActive) lastFrameNs = 0L
                 lastDrawNs = 0L
                 scheduleFrame()
+                invalidate()
             } else {
                 cancelFrame()
             }
         } else {
             cancelFrame()
         }
-        invalidate()
     }
 
     fun setPlaying(playing: Boolean) {
@@ -295,11 +295,12 @@ class FourierVisualizerView @JvmOverloads constructor(
      * resolution; the caller resets cadence/trace before requesting if needed.
      */
     fun setCharacter(ch: FourierCharacter?) {
-        character = ch
-        awaitingCharacter = ch == null
-        if (ch != null) {
-            penMin = ch.penMin
-            penMax = ch.penMax
+        val safe = ch?.takeIf { it.isWellFormed() }
+        character = safe
+        awaitingCharacter = safe == null
+        if (safe != null) {
+            penMin = safe.penMin
+            penMax = safe.penMax
         }
         clearTraceState()
         ensureTipCapacity()

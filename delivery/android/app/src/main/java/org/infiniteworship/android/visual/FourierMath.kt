@@ -45,6 +45,39 @@ class FourierCharacter(
     val penMin: Double get() = if (style == FourierStyle.OUTLINE) CJK_PEN_MIN else PEN_MIN
     val penMax: Double get() = if (style == FourierStyle.OUTLINE) CJK_PEN_MAX else PEN_MAX
 
+    /**
+     * Primitive integrity check used before delivery/rendering: malformed
+     * builder output is treated as an unavailable glyph (`AWAITING PATH`)
+     * instead of reaching the stage or spectrum with invalid geometry.
+     */
+    fun isWellFormed(): Boolean {
+        val pathCount = pathX.size
+        if (pathCount == 0 || pathY.size != pathCount || jumpMap.size != pathCount) return false
+        val coeffCount = coefficientK.size
+        if (coeffCount == 0 ||
+            coefficientReal.size != coeffCount ||
+            coefficientImaginary.size != coeffCount ||
+            coefficientRadius.size != coeffCount ||
+            coefficientPhase.size != coeffCount
+        ) {
+            return false
+        }
+        for (i in 0 until pathCount) {
+            if (!pathX[i].isFinite() || !pathY[i].isFinite()) return false
+        }
+        for (i in 0 until coeffCount) {
+            if (!coefficientReal[i].isFinite() ||
+                !coefficientImaginary[i].isFinite() ||
+                !coefficientRadius[i].isFinite() ||
+                !coefficientPhase[i].isFinite() ||
+                coefficientRadius[i] < 0.0
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     companion object {
         const val N = 1024
         const val DEFAULT_K = 360

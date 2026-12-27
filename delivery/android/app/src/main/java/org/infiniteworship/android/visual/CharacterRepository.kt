@@ -109,7 +109,7 @@ class CharacterRepository(
             if (cache.containsKey(char)) return cache[char]
         }
         val value = try {
-            builder.build(char)
+            builder.build(char)?.takeIf { it.isWellFormed() }
         } catch (e: Exception) {
             null
         }

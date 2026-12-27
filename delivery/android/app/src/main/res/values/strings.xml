@@ -108,7 +108,6 @@
     <string name="iw_sheet_placeholder_catalog">Catalog songs will appear here.</string>
     <string name="iw_sheet_placeholder_settings">Playback settings will appear here.</string>
     <string name="iw_sheet_close_aria">Close %1$s</string>
-    <string name="iw_worship_placeholder">Worship Mode is coming soon.</string>
     <string name="iw_state_expanded">Expanded</string>
     <string name="iw_state_collapsed">Collapsed</string>
     <string name="iw_play_aria">Play playback</string>

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -788,19 +789,19 @@ class PlaybackService : Service() {
         }
         val playPauseAction = if (state.status == PlaybackStatus.PLAYING) {
             Notification.Action.Builder(
-                null,
+                Icon.createWithResource(this, R.drawable.iw_notification_pause),
                 "Pause",
                 serviceActionIntent(ACTION_PAUSE, REQUEST_PAUSE),
             ).build()
         } else {
             Notification.Action.Builder(
-                null,
+                Icon.createWithResource(this, R.drawable.iw_notification_play),
                 "Play",
                 serviceActionIntent(ACTION_PLAY, REQUEST_PLAY),
             ).build()
         }
         val stopAction = Notification.Action.Builder(
-            null,
+            Icon.createWithResource(this, R.drawable.iw_notification_stop),
             "Stop",
             serviceActionIntent(ACTION_STOP, REQUEST_STOP),
         ).build()

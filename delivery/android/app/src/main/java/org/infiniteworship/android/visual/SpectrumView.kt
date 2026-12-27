@@ -66,7 +66,8 @@ class SpectrumView @JvmOverloads constructor(
     private var radiusReadout = "|R| 0.000"
 
     fun setCharacter(character: FourierCharacter?) {
-        if (character == null) {
+        val safe = character?.takeIf { it.isWellFormed() }
+        if (safe == null) {
             ks = IntArray(0)
             radii = FloatArray(0)
             labels = emptyArray()
@@ -77,13 +78,13 @@ class SpectrumView @JvmOverloads constructor(
             invalidate()
             return
         }
-        val count = minOf(20, character.coefficientCount)
+        val count = minOf(20, safe.coefficientCount)
         val newKs = IntArray(count)
         val newRadii = FloatArray(count)
         var max = 0.001f
         for (i in 0 until count) {
-            newKs[i] = character.coefficientK[i]
-            val r = character.coefficientRadius[i].toFloat()
+            newKs[i] = safe.coefficientK[i]
+            val r = safe.coefficientRadius[i].toFloat()
             newRadii[i] = r
             if (r > max) max = r
         }
