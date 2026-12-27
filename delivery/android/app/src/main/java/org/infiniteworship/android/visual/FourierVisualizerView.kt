@@ -62,6 +62,7 @@ class FourierVisualizerView @JvmOverloads constructor(
     private val timeline = FourierTimeline()
     private val trace = TraceRingBuffer()
     private var character: FourierCharacter? = null
+    private var awaitingCharacter = true
     private var closed = false
 
     var onTelemetry: TelemetryListener? = null
@@ -82,7 +83,7 @@ class FourierVisualizerView @JvmOverloads constructor(
     private var resumed = false
     private var framePosted = false
     private var lastFrameNs = 0L
-    private var fps = 60f
+    private var fps = 0f
     private var lastTelemetryNs = 0L
     private var beatLevel = 0f
     private var beatTarget = 0f
@@ -295,6 +296,7 @@ class FourierVisualizerView @JvmOverloads constructor(
      */
     fun setCharacter(ch: FourierCharacter?) {
         character = ch
+        awaitingCharacter = ch == null
         if (ch != null) {
             penMin = ch.penMin
             penMax = ch.penMax
@@ -308,6 +310,7 @@ class FourierVisualizerView @JvmOverloads constructor(
     /** Install a new chorus (song switch / first load): reset cadence and trace. */
     fun setChorus(charCount: Int, charIndex: Int) {
         character = null
+        awaitingCharacter = true
         timeline.setCharacterCount(charCount)
         timeline.seekCharacter(charIndex)
         clearTraceState()
@@ -319,6 +322,7 @@ class FourierVisualizerView @JvmOverloads constructor(
     }
 
     fun seekCharacter(index: Int) {
+        awaitingCharacter = true
         timeline.seekCharacter(index)
         clearTraceState()
         ensureTipCapacity()
@@ -327,6 +331,7 @@ class FourierVisualizerView @JvmOverloads constructor(
     }
 
     fun restart() {
+        awaitingCharacter = true
         timeline.restart()
         clearTraceState()
         beatTarget = 0f
@@ -360,7 +365,7 @@ class FourierVisualizerView @JvmOverloads constructor(
     fun onJump() = timeline.onJump()
 
     fun beatMeterLevel(): Float = (0.07f + beatLevel * 0.93f).coerceIn(0.07f, 1f)
-    fun fps(): Int = fps.toInt().coerceIn(1, 240)
+    fun fps(): Int = if (fps <= 0f) 0 else fps.toInt().coerceIn(1, 240)
     fun tracePointCount(): Int = trace.size
     fun currentTheta(): Double = timeline.theta
     fun currentCharacterIndex(): Int = timeline.charIndex
@@ -444,6 +449,7 @@ class FourierVisualizerView @JvmOverloads constructor(
             updateActiveCount()
         }
         if (timeline.charIndex != beforeChar) {
+            awaitingCharacter = true
             onCharacterAdvance?.onCharacterAdvance(timeline.charIndex)
         }
         updateBeat(dtSeconds.toFloat())
@@ -466,7 +472,7 @@ class FourierVisualizerView @JvmOverloads constructor(
                 onTelemetry?.onTelemetry(
                     timeline.theta,
                     activeK,
-                    fps.toInt().coerceIn(1, 240),
+                    if (fps <= 0f) 0 else fps.toInt().coerceIn(1, 240),
                     trace.size,
                     (FourierMath.TAU / FourierTimeline.LOOP_SECONDS) * timeline.speed,
                 )
@@ -629,7 +635,7 @@ class FourierVisualizerView @JvmOverloads constructor(
         }
         if (showArms && count > 0) drawArms(canvas, count)
 
-        if (timeline.playing && count > 0 && ch != null && ch.pathSize > 0) {
+        if (timeline.playing && !awaitingCharacter && count > 0 && ch != null && ch.pathSize > 0) {
             val pathIndex = min(ch.pathSize - 1, floor((timeline.theta / FourierMath.TAU) * ch.pathSize).toInt())
             if (pathIndex >= 0) addTracePoint(tipX[count], tipY[count], ch, pathIndex)
         }
