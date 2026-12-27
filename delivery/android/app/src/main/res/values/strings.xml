@@ -129,4 +129,9 @@
     <string name="iw_settings_value_minutes">%1$d min</string>
     <string name="iw_settings_load_failed">Playback settings could not be loaded.</string>
     <string name="iw_settings_save_failed">Playback settings could not be saved.</string>
+
+    <!-- About section -->
+    <string name="iw_section_about">About</string>
+    <string name="iw_about_description">Plays worship songs as a seamless, endless remix: it analyzes a song\'s musical structure, then jumps probabilistically between acoustically similar beats while keeping playback musically coherent — forever.</string>
+    <string name="iw_about_credit">Made by Michael S. Huang</string>
 </resources>

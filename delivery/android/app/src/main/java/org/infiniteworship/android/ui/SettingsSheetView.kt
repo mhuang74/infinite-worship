@@ -202,6 +202,53 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
 
         sliders = listOf(remix, shortest, crossfade, zone, zoneLevel, escape)
         setSettings(PlaybackSettings.DEFAULT)
+        addAboutSection(context)
+    }
+
+    private fun addAboutSection(context: Context) {
+        addView(
+            monoText(
+                context,
+                context.getString(R.string.iw_section_about).uppercase(Locale.ROOT),
+                9f,
+                R.color.iw_muted,
+                bold = true,
+                tracking = 0.18f,
+            ),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(context, 24f)
+                bottomMargin = dp(context, 11f)
+            },
+        )
+        addView(
+            sansText(
+                context,
+                context.getString(R.string.iw_about_description),
+                13f,
+                R.color.iw_ink_dim,
+                lineSpacing = 1.45f,
+            ),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        addView(
+            monoText(
+                context,
+                context.getString(R.string.iw_about_credit),
+                11f,
+                R.color.iw_amber,
+                tracking = 0.08f,
+            ),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(context, 10f) },
+        )
     }
 
     fun setSettings(settings: PlaybackSettings) {
