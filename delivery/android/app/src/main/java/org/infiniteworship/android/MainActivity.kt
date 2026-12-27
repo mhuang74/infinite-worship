@@ -2,9 +2,11 @@ package org.infiniteworship.android
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -17,8 +19,11 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import org.infiniteworship.android.audio.PlaybackService
@@ -44,6 +49,7 @@ import org.infiniteworship.android.ui.ActivityShell
 import org.infiniteworship.android.ui.LibrarySheetView
 import org.infiniteworship.android.ui.SheetKind
 import org.infiniteworship.android.ui.ShortcutRootLayout
+import org.infiniteworship.android.ui.WorshipPolicy
 import org.infiniteworship.android.visual.CharacterAdvanceListener
 import org.infiniteworship.android.visual.CharacterRepository
 import org.infiniteworship.android.visual.ChorusStripView
@@ -101,6 +107,14 @@ class MainActivity : Activity() {
     private var resumed = false
     private var keepScreenOn = false
     private var escapeHandledOnDown = false
+    private var needsRebindReset = true
+    private var pendingWorshipPlay = false
+    private var powerSaveReceiverRegistered = false
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            updateKeepScreenOn()
+        }
+    }
 
     private val serviceListener = object : PlaybackService.Listener {
         override fun onStateChanged(state: PlaybackState) {
@@ -128,12 +142,20 @@ class MainActivity : Activity() {
             serviceBound = true
             local.addListener(serviceListener)
             val state = local.currentState()
+            if (needsRebindReset) {
+                resetForExternalRebind(state.song)
+                needsRebindReset = false
+            }
             lastState = state
             renderPlaybackState(state)
             local.setPlaybackSettings(playbackSettings)
             if (pendingPlay) {
                 pendingPlay = false
                 handlePlayPause()
+            }
+            if (pendingWorshipPlay) {
+                pendingWorshipPlay = false
+                ensurePlaybackForWorship()
             }
         }
 
@@ -142,6 +164,7 @@ class MainActivity : Activity() {
             service = null
             serviceBound = false
             pendingPlay = false
+            pendingWorshipPlay = false
         }
     }
 
@@ -169,14 +192,19 @@ class MainActivity : Activity() {
         super.onStart()
         started = true
         stage.setStageActive(started, resumed)
-        val intent = Intent(this, PlaybackService::class.java)
-        serviceBound = bindService(intent, serviceConnection, BIND_AUTO_CREATE)
+        registerPowerSaveReceiver()
+        if (!shell.isWorshipMode()) applyStudioSystemBars()
+        if (!serviceBound) {
+            val intent = Intent(this, PlaybackService::class.java)
+            serviceBound = bindService(intent, serviceConnection, BIND_AUTO_CREATE)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
         stage.setStageActive(started, resumed)
+        if (!shell.isWorshipMode()) applyStudioSystemBars()
         updateKeepScreenOn()
     }
 
@@ -189,8 +217,17 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         started = false
+        if (shell.isWorshipMode()) {
+            shell.exitWorship(returnFocus = false)
+            exitImmersiveMode()
+            clearKeepScreenOn()
+        }
         stage.setStageActive(started, resumed)
         updateKeepScreenOn()
+        unregisterPowerSaveReceiver()
+        needsRebindReset = true
+        pendingPlay = false
+        pendingWorshipPlay = false
         if (serviceBound) {
             service?.removeListener(serviceListener)
             try {
@@ -204,6 +241,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterPowerSaveReceiver()
         if (serviceBound) {
             service?.removeListener(serviceListener)
             try {
@@ -231,6 +269,67 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (::shell.isInitialized) shell.applyConfiguration(newConfig)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        needsRebindReset = true
+        if (!::shell.isInitialized) return
+        if (shell.isWorshipMode()) {
+            shell.exitWorship(returnFocus = false)
+            exitImmersiveMode()
+        }
+        val local = service
+        if (started && local != null) {
+            val state = local.currentState()
+            resetForExternalRebind(state.song)
+            lastState = state
+            renderPlaybackState(state)
+            needsRebindReset = false
+        } else {
+            applyStudioSystemBars()
+        }
+        updateKeepScreenOn()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::shell.isInitialized && shell.isWorshipMode()) {
+            enterImmersiveMode()
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (::shell.isInitialized && shell.isWorshipMode()) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN,
+                MotionEvent.ACTION_MOVE,
+                MotionEvent.ACTION_POINTER_DOWN,
+                -> shell.onWorshipTouch()
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.repeatCount == 0) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_SPACE -> {
+                    handlePlayPause()
+                    return true
+                }
+                KeyEvent.KEYCODE_R -> {
+                    handleResetView()
+                    return true
+                }
+                KeyEvent.KEYCODE_F -> {
+                    handleWorshipToggle()
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -285,7 +384,7 @@ class MainActivity : Activity() {
             when (keyCode) {
                 KeyEvent.KEYCODE_SPACE -> handlePlayPause()
                 KeyEvent.KEYCODE_R -> handleResetView()
-                KeyEvent.KEYCODE_F -> handleWorship()
+                KeyEvent.KEYCODE_F -> handleWorshipToggle()
             }
         }
     }
@@ -299,6 +398,7 @@ class MainActivity : Activity() {
         shell.onPlayPause = { handlePlayPause() }
         shell.onRestart = { handleRestart() }
         shell.onWorshipMode = { handleWorship() }
+        shell.onExitWorship = { handleExitWorship() }
         shell.onClearTrace = { handleClearTrace() }
         shell.onResetView = { handleResetView() }
         shell.onEpicyclesChanged = { value ->
@@ -323,9 +423,27 @@ class MainActivity : Activity() {
     }
 
     private fun applyEdgeToEdgeAndDarkSystemBars() {
+        applyStudioSystemBars()
+    }
+
+    private fun applyStudioSystemBars() {
         val window = window
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { controller ->
+                controller.show(WindowInsets.Type.systemBars())
+                controller.setSystemBarsAppearance(
+                    0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                )
+            }
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility =
@@ -333,17 +451,41 @@ class MainActivity : Activity() {
                     View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                     View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-            window.isStatusBarContrastEnforced = false
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility =
                 window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
         }
+    }
+
+    private fun enterImmersiveMode() {
+        val window = window
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { controller ->
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.setSystemBarsAppearance(
+                    0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                )
+                controller.hide(WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        }
+    }
+
+    private fun exitImmersiveMode() {
+        applyStudioSystemBars()
     }
 
     private fun applySafeAreaInsets(root: View) {
@@ -407,7 +549,6 @@ class MainActivity : Activity() {
             try {
                 val seedDir = SeedInstaller.ensureInstalled(applicationContext)
                 val song = SeedSongParser.parse(seedDir)
-                seedSong = song
                 val lyricsText = readLocalLyricsText(song)
                 val lyrics = parseLyricsOrNull(lyricsText)
                 val trace = ChorusTraceResolver.resolve(song.title, song.sections, lyrics)
@@ -422,14 +563,17 @@ class MainActivity : Activity() {
                 )
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    currentSong = song
-                    currentLyricsText = lyricsText
-                    currentTrace = trace
-                    currentChars = trace.chars
-                    currentCharIndex = 0
+                    seedSong = song
                     seedReady = true
-                    applyChorusToStage()
-                    loadCharacterAt(0)
+                    if (currentSong == null) {
+                        currentSong = song
+                        currentLyricsText = lyricsText
+                        currentTrace = trace
+                        currentChars = trace.chars
+                        currentCharIndex = 0
+                        applyChorusToStage()
+                        loadCharacterAt(0)
+                    }
                     if (pendingPlay) {
                         pendingPlay = false
                         handlePlayPause()
@@ -439,14 +583,16 @@ class MainActivity : Activity() {
                 Log.e(TAG, "seed install failed", e)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    val fallback = ChorusTraceResolver.resolve("", null, null)
-                    currentLyricsText = null
-                    currentTrace = fallback
-                    currentChars = fallback.chars
-                    currentCharIndex = 0
                     seedReady = true
-                    applyChorusToStage()
-                    loadCharacterAt(0)
+                    if (currentSong == null) {
+                        val fallback = ChorusTraceResolver.resolve("", null, null)
+                        currentLyricsText = null
+                        currentTrace = fallback
+                        currentChars = fallback.chars
+                        currentCharIndex = 0
+                        applyChorusToStage()
+                        loadCharacterAt(0)
+                    }
                     shell.showToast(e.message ?: "Seed install failed", error = true)
                     if (pendingPlay) {
                         pendingPlay = false
@@ -655,6 +801,7 @@ class MainActivity : Activity() {
         currentSong = song
         currentLyricsText = lyricsText
         generation += 1
+        charRequestToken += 1
         val lyrics = parseLyricsOrNull(lyricsText)
         val trace = ChorusTraceResolver.resolve(song?.title.orEmpty(), song?.sections, lyrics)
         currentTrace = trace
@@ -733,9 +880,96 @@ class MainActivity : Activity() {
     }
 
     private fun handleWorship() {
-        // Worship Mode is completed in the Worship ticket; HUD, panel and F
-        // share this placeholder entry point until then.
-        shell.showToast(getString(R.string.iw_worship_placeholder))
+        if (::shell.isInitialized && shell.isWorshipMode()) {
+            shell.onWorshipTouch()
+            return
+        }
+        shell.enterWorship()
+        enterImmersiveMode()
+        ensurePlaybackForWorship()
+        updateKeepScreenOn()
+    }
+
+    private fun handleWorshipToggle() {
+        if (::shell.isInitialized && shell.isWorshipMode()) {
+            handleExitWorship()
+        } else {
+            handleWorship()
+        }
+    }
+
+    private fun handleExitWorship(returnFocus: Boolean = true) {
+        if (!::shell.isInitialized || !shell.isWorshipMode()) return
+        shell.exitWorship(returnFocus)
+        exitImmersiveMode()
+        // Issue #97: Worship exit removes FLAG_KEEP_SCREEN_ON. The next
+        // playback/lifecycle/power-save/Worship-entry evaluation may re-apply it.
+        clearKeepScreenOn()
+    }
+
+    private fun ensurePlaybackForWorship() {
+        val local = service
+        if (local == null) {
+            pendingWorshipPlay = true
+            return
+        }
+        when (local.currentState().status) {
+            PlaybackStatus.PLAYING, PlaybackStatus.LOADING -> Unit
+            PlaybackStatus.PAUSED -> local.play()
+            PlaybackStatus.IDLE, PlaybackStatus.ERROR -> handlePlayPause()
+        }
+    }
+
+    private fun resetForExternalRebind(serviceSong: Song?) {
+        if (!::shell.isInitialized) return
+        selectionToken += 1
+        pendingSwitch = null
+        if (::librarySheet.isInitialized) librarySheet.setSelecting(null)
+        if (serviceSong != null) {
+            seedReady = true
+            val lyricsText = readLocalLyricsText(serviceSong)
+            switchSong(serviceSong, lyricsText)
+            Log.i(
+                TAG,
+                "rebind song=${serviceSong.songId} char=0 theta=0 traceChars=${currentChars.size}",
+            )
+        } else {
+            val localSong = currentSong
+            if (localSong != null) {
+                val lyricsText = currentLyricsText ?: readLocalLyricsText(localSong)
+                switchSong(localSong, lyricsText)
+                Log.i(
+                    TAG,
+                    "rebind-local song=${localSong.songId} char=0 theta=0 traceChars=${currentChars.size}",
+                )
+            }
+        }
+        updateKeepScreenOn()
+    }
+
+    private fun registerPowerSaveReceiver() {
+        if (powerSaveReceiverRegistered) return
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(powerSaveReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(powerSaveReceiver, filter)
+            }
+            powerSaveReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Power save receiver registration failed", e)
+        }
+    }
+
+    private fun unregisterPowerSaveReceiver() {
+        if (!powerSaveReceiverRegistered) return
+        powerSaveReceiverRegistered = false
+        try {
+            unregisterReceiver(powerSaveReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -783,13 +1017,26 @@ class MainActivity : Activity() {
     }
 
     private fun updateKeepScreenOn() {
-        val want = started && resumed && stage.isPlaying() && !isPowerSave()
+        val want = WorshipPolicy.shouldKeepScreenOn(
+            playing = stage.isPlaying(),
+            started = started,
+            resumed = resumed,
+            powerSave = isPowerSave(),
+        )
+        setKeepScreenOn(want)
+    }
+
+    private fun clearKeepScreenOn() {
+        setKeepScreenOn(false)
+    }
+
+    private fun setKeepScreenOn(want: Boolean) {
         if (want == keepScreenOn) return
         keepScreenOn = want
         if (want) {
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
-            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 

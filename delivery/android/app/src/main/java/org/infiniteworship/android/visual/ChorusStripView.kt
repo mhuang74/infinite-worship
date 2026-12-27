@@ -73,6 +73,7 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
         resources.configuration.screenWidthDp <= 1024
 
     var onCharacterClick: ((Int) -> Unit)? = null
+    var onCaptionChanged: (() -> Unit)? = null
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -117,6 +118,10 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
         currentTitle = text
         updateCaption()
     }
+
+    fun captionLabelText(): String = captionLabel.text.toString()
+
+    fun captionCharText(): String = captionChar.text.toString()
 
     fun setTrace(newTrace: ChorusTrace?) {
         trace = newTrace
@@ -304,6 +309,7 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
         }
         captionChar.text = current
         updateCjkTypeface(current)
+        onCaptionChanged?.invoke()
     }
 
     private fun updateCjkTypeface(text: String) {

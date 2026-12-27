@@ -354,6 +354,78 @@ class CharacterRepositoryTest {
     }
 
     @Test
+    fun builderOutputMustBeWellFormedAndMalformedBecomesNull() {
+        val valid = character()
+        assertTrue(valid.isWellFormed())
+
+        val emptyPath = FourierCharacter(
+            pathX = DoubleArray(0),
+            pathY = DoubleArray(0),
+            jumpMap = ByteArray(0),
+            coefficientK = intArrayOf(0),
+            coefficientReal = doubleArrayOf(0.0),
+            coefficientImaginary = doubleArrayOf(0.0),
+            coefficientRadius = doubleArrayOf(0.0),
+            coefficientPhase = doubleArrayOf(0.0),
+            style = FourierStyle.CALLIGRAPHY,
+        )
+        assertFalse(emptyPath.isWellFormed())
+
+        val mismatched = FourierCharacter(
+            pathX = valid.pathX,
+            pathY = valid.pathY.copyOf(valid.pathY.size - 1),
+            jumpMap = valid.jumpMap,
+            coefficientK = valid.coefficientK,
+            coefficientReal = valid.coefficientReal,
+            coefficientImaginary = valid.coefficientImaginary,
+            coefficientRadius = valid.coefficientRadius,
+            coefficientPhase = valid.coefficientPhase,
+            style = valid.style,
+        )
+        assertFalse(mismatched.isWellFormed())
+
+        val nonFinite = FourierCharacter(
+            pathX = doubleArrayOf(Double.NaN),
+            pathY = doubleArrayOf(0.0),
+            jumpMap = byteArrayOf(0),
+            coefficientK = intArrayOf(0),
+            coefficientReal = doubleArrayOf(0.0),
+            coefficientImaginary = doubleArrayOf(0.0),
+            coefficientRadius = doubleArrayOf(0.0),
+            coefficientPhase = doubleArrayOf(0.0),
+            style = FourierStyle.CALLIGRAPHY,
+        )
+        assertFalse(nonFinite.isWellFormed())
+
+        val negativeRadius = FourierCharacter(
+            pathX = doubleArrayOf(0.0),
+            pathY = doubleArrayOf(0.0),
+            jumpMap = byteArrayOf(0),
+            coefficientK = intArrayOf(0),
+            coefficientReal = doubleArrayOf(0.0),
+            coefficientImaginary = doubleArrayOf(0.0),
+            coefficientRadius = doubleArrayOf(-1.0),
+            coefficientPhase = doubleArrayOf(0.0),
+            style = FourierStyle.CALLIGRAPHY,
+        )
+        assertFalse(negativeRadius.isWellFormed())
+
+        val delivered = ArrayList<FourierCharacter?>()
+        val repo = CharacterRepository(
+            builder = CharacterBuilder { mismatched },
+            executor = Executor { it.run() },
+            mainPost = { it.run() },
+        )
+        try {
+            repo.request('A', 1) { delivered.add(it) }
+        } finally {
+            repo.close()
+        }
+        assertEquals(1, delivered.size)
+        assertNull(delivered[0])
+    }
+
+    @Test
     fun defaultLatinBuilderBuildsOffMainThread() {
         val mainQueue = ConcurrentLinkedQueue<Runnable>()
         val repo = CharacterRepository(mainPost = { mainQueue.add(it) })

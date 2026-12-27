@@ -79,6 +79,7 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
     private val traceReadout: TextView
     private val thetaReadout: TextView
     private val omegaReadout: TextView
+    private val modeReadout: TextView
 
     private var beatGlowEnabled = VisualSettings.DEFAULT_BEAT_GLOW
     private var lastPlaybackStatus = PlaybackStatus.IDLE
@@ -484,6 +485,7 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
         traceReadout = trace.second
         thetaReadout = theta.second
         omegaReadout = omega.second
+        modeReadout = mode.second
         val telemetryRow1 = LinearLayout(context).apply {
             orientation = HORIZONTAL
             addView(
@@ -608,6 +610,12 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
     fun setChorus(meta: String, text: String) {
         chorusMeta.text = meta.uppercase(Locale.ROOT)
         chorusText.text = text
+    }
+
+    fun setMode(worship: Boolean) {
+        modeReadout.text = context.getString(
+            if (worship) R.string.iw_mode_worship else R.string.iw_mode_studio,
+        )
     }
 
     fun setSpectrum(character: FourierCharacter?) {

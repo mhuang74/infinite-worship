@@ -3,11 +3,14 @@ package org.infiniteworship.android.ui
 import android.app.Activity
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -61,6 +64,7 @@ class ActivityShell(
     var onLayersChanged: ((Boolean, Boolean, Boolean) -> Unit)? = null
     var onBeatGlowChanged: ((Boolean) -> Unit)? = null
     var onPlaybackSettingsChanged: ((PlaybackSettings) -> Unit)? = null
+    var onExitWorship: (() -> Unit)? = null
 
     private val density = activity.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
@@ -110,6 +114,14 @@ class ActivityShell(
 
     // Caption
     private val captionHost = LinearLayout(activity)
+
+    // Worship chrome (issue #97)
+    private val worshipCaptionHost = LinearLayout(activity)
+    private val worshipCaptionLabel: TextView
+    private val worshipCaptionChar: TextView
+    private val cjkTypeface: Typeface = resolveCjkTypeface()
+    private var worshipActive = false
+    private val hideWorshipChromeRunnable = Runnable { setWorshipChromeHidden(true) }
 
     // Scrim
     private val scrim = View(activity)
@@ -317,6 +329,7 @@ class ActivityShell(
         // ---- Caption / Chorus strip ----
         chorusStrip = ChorusStripView(activity).apply {
             onCharacterClick = { index -> onChorusCharacterClick?.invoke(index) }
+            onCaptionChanged = { syncWorshipCaption() }
         }
         captionHost.orientation = LinearLayout.VERTICAL
         captionHost.gravity = Gravity.CENTER_HORIZONTAL
@@ -334,7 +347,50 @@ class ActivityShell(
             ).apply { topMargin = px(4f) },
         )
 
-        // ---- Worship chrome placeholders (#97) ----
+        // ---- Worship chrome (issue #97) ----
+        worshipCaptionLabel = monoText(
+            activity,
+            "NOW TRACING",
+            9f,
+            R.color.iw_worship_brand,
+            tracking = 0.32f,
+        ).apply {
+            maxLines = 1
+            gravity = Gravity.CENTER
+        }
+        worshipCaptionChar = monoText(
+            activity,
+            "—",
+            26f,
+            R.color.iw_worship_ink,
+            tracking = 0.2f,
+        ).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setShadowLayer(24f * density, 0f, 0f, Color.parseColor("#3D45E6FF"))
+        }
+        worshipCaptionHost.orientation = LinearLayout.VERTICAL
+        worshipCaptionHost.gravity = Gravity.CENTER_HORIZONTAL
+        worshipCaptionHost.isClickable = false
+        worshipCaptionHost.isFocusable = false
+        worshipCaptionHost.visibility = View.GONE
+        worshipCaptionHost.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        worshipCaptionHost.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        worshipCaptionHost.addView(
+            worshipCaptionLabel,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        worshipCaptionHost.addView(
+            worshipCaptionChar,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = px(10f) },
+        )
         worshipBrandView = monoText(
             activity,
             activity.getString(R.string.iw_worship_brand),
@@ -346,7 +402,12 @@ class ActivityShell(
             visibility = View.GONE
             isClickable = false
         }
-        worshipExitButton = ghostButton(activity, activity.getString(R.string.iw_exit_worship)).apply {
+        worshipExitButton = ghostButton(
+            activity,
+            activity.getString(R.string.iw_exit_worship),
+        ) {
+            onExitWorship?.invoke()
+        }.apply {
             contentDescription = activity.getString(R.string.iw_exit_worship)
             visibility = View.GONE
         }
@@ -489,6 +550,14 @@ class ActivityShell(
             ),
         )
         root.addView(
+            worshipCaptionHost,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            ),
+        )
+        root.addView(
             scrim,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -608,6 +677,7 @@ class ActivityShell(
     }
 
     fun openSheet(kind: SheetKind) {
+        if (worshipActive) return
         sheetOpener = when (kind) {
             SheetKind.LIBRARY -> libraryButton
             SheetKind.CATALOG -> catalogButton
@@ -710,7 +780,152 @@ class ActivityShell(
 
     fun sheetBody(kind: SheetKind): LinearLayout = sheetHost.bodyFor(kind)
 
+    fun isWorshipMode(): Boolean = worshipActive
+
+    fun enterWorship() {
+        if (worshipActive) {
+            showWorshipChrome()
+            return
+        }
+        sheetHostFrame.animate().cancel()
+        sheetHost.close()
+        sheetHostFrame.visibility = View.GONE
+        sheetHostFrame.translationX = 0f
+        sheetOpener = null
+        panelHost.animate().cancel()
+        panelHost.visibility = View.GONE
+        panelHost.translationX = 0f
+        panelOpen = !drawerMode
+        scrim.animate().cancel()
+        scrim.visibility = View.GONE
+        worshipActive = true
+        hudRoot.visibility = View.GONE
+        footer.visibility = View.GONE
+        captionHost.visibility = View.GONE
+        applyContentRightInset(0)
+        worshipBrandView.visibility = View.VISIBLE
+        worshipExitButton.visibility = View.VISIBLE
+        worshipCaptionHost.visibility = View.VISIBLE
+        worshipBrandView.alpha = 1f
+        worshipExitButton.alpha = 1f
+        worshipCaptionHost.alpha = 1f
+        controlSurface.setMode(true)
+        syncWorshipCaption()
+        showWorshipChrome()
+        if (worshipExitButton.isAttachedToWindow) worshipExitButton.requestFocus()
+    }
+
+    fun exitWorship(returnFocus: Boolean = true) {
+        if (!worshipActive) return
+        handler.removeCallbacks(hideWorshipChromeRunnable)
+        worshipBrandView.animate().cancel()
+        worshipExitButton.animate().cancel()
+        worshipCaptionHost.animate().cancel()
+        worshipActive = false
+        worshipBrandView.alpha = 1f
+        worshipExitButton.alpha = 1f
+        worshipCaptionHost.alpha = 1f
+        worshipBrandView.visibility = View.GONE
+        worshipExitButton.visibility = View.GONE
+        worshipCaptionHost.visibility = View.GONE
+        hudRoot.visibility = View.VISIBLE
+        footer.visibility = View.VISIBLE
+        captionHost.visibility = View.VISIBLE
+        controlSurface.setMode(false)
+        panelHost.animate().cancel()
+        scrim.animate().cancel()
+        scrim.visibility = View.GONE
+        if (!drawerMode) {
+            panelOpen = true
+            panelHost.translationX = 0f
+            panelHost.alpha = 1f
+            panelHost.visibility = if (sheetHost.isOpen()) View.GONE else View.VISIBLE
+            applyContentRightInset(if (sheetHost.isOpen()) 0 else panelWidthPx())
+        } else {
+            panelOpen = false
+            panelHost.translationX = 0f
+            panelHost.visibility = View.GONE
+            applyContentRightInset(0)
+        }
+        updateControlsState()
+        if (returnFocus && worshipButton.visibility == View.VISIBLE && worshipButton.isAttachedToWindow) {
+            worshipButton.requestFocus()
+        }
+    }
+
+    fun onWorshipTouch() {
+        if (worshipActive) showWorshipChrome()
+    }
+
+    private fun showWorshipChrome() {
+        if (!worshipActive) return
+        animateWorshipChrome(brand = 1f, caption = 1f, exit = 1f)
+        handler.removeCallbacks(hideWorshipChromeRunnable)
+        handler.postDelayed(
+            hideWorshipChromeRunnable,
+            activity.resources.getInteger(R.integer.iw_worship_auto_hide_ms).toLong(),
+        )
+    }
+
+    private fun setWorshipChromeHidden(hidden: Boolean) {
+        if (!worshipActive) return
+        if (hidden) {
+            animateWorshipChrome(
+                brand = 0f,
+                caption = 0f,
+                exit = WorshipPolicy.HIDDEN_EXIT_ALPHA,
+            )
+        } else {
+            animateWorshipChrome(brand = 1f, caption = 1f, exit = 1f)
+        }
+    }
+
+    private fun animateWorshipChrome(brand: Float, caption: Float, exit: Float) {
+        worshipBrandView.animate().cancel()
+        worshipExitButton.animate().cancel()
+        worshipCaptionHost.animate().cancel()
+        val brandDuration = Design.motionDuration(activity, 450L)
+        if (brandDuration <= 0L) {
+            worshipBrandView.alpha = brand
+            worshipExitButton.alpha = exit
+        } else {
+            worshipBrandView.animate().alpha(brand).setDuration(brandDuration).start()
+            worshipExitButton.animate().alpha(exit).setDuration(brandDuration).start()
+        }
+        val captionDuration = Design.motionDuration(activity, 600L)
+        if (captionDuration <= 0L) {
+            worshipCaptionHost.alpha = caption
+        } else {
+            worshipCaptionHost.animate().alpha(caption).setDuration(captionDuration).start()
+        }
+    }
+
+    private fun syncWorshipCaption() {
+        val label = chorusStrip.captionLabelText()
+        val text = chorusStrip.captionCharText()
+        worshipCaptionLabel.text = label
+        worshipCaptionChar.text = text
+        val cjk = WorshipPolicy.isCjkCaption(text)
+        worshipCaptionChar.typeface = if (cjk) cjkTypeface else Typeface.MONOSPACE
+        worshipCaptionChar.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            if (cjk) {
+                WorshipPolicy.cjkCaptionSizeSp(currentLayout.widthDp)
+            } else {
+                WorshipPolicy.latinCaptionSizeSp(currentLayout.widthDp)
+            },
+        )
+        worshipCaptionChar.letterSpacing = if (cjk) 0.04f else 0.2f
+        val maxWidth = px(WorshipPolicy.captionMaxWidthDp(currentLayout.widthDp))
+        worshipCaptionLabel.maxWidth = maxWidth
+        worshipCaptionChar.maxWidth = maxWidth
+    }
+
     fun handleBack(): Boolean {
+        if (worshipActive) {
+            onExitWorship?.invoke()
+            return true
+        }
         if (sheetHost.isOpen()) {
             closeSheet()
             return true
@@ -773,9 +988,13 @@ class ActivityShell(
         panelHost.animate().cancel()
         sheetHostFrame.animate().cancel()
         scrim.animate().cancel()
+        worshipBrandView.animate().cancel()
+        worshipExitButton.animate().cancel()
+        worshipCaptionHost.animate().cancel()
     }
 
     private fun togglePanel() {
+        if (worshipActive) return
         if (sheetHost.isOpen()) {
             hideSheetImmediate(restorePanel = !drawerMode)
             if (!drawerMode) {
@@ -789,7 +1008,7 @@ class ActivityShell(
     }
 
     private fun openPanel() {
-        if (!drawerMode) return
+        if (worshipActive || !drawerMode) return
         panelHost.animate().cancel()
         scrim.animate().cancel()
         panelOpen = true
@@ -1001,7 +1220,7 @@ class ActivityShell(
         chorusStrip.applyTouchMode(touch)
         chorusStrip.setCaptionMaxWidth(px(layout.captionMaxWidthDp.toFloat()))
 
-        // Worship placeholders
+        // Worship chrome
         applyButtonMetrics(worshipExitButton, if (touch) 44f else 36f, 11f, 8f, 9f, 0.10f)
         val worshipBrandLp = worshipBrandView.layoutParams as FrameLayout.LayoutParams
         worshipBrandLp.setMargins(px(24f), px(20f), 0, 0)
@@ -1010,6 +1229,15 @@ class ActivityShell(
         baseWorshipRightMargin = px(18f)
         worshipExitLp.setMargins(0, px(14f), baseWorshipRightMargin, 0)
         worshipExitButton.layoutParams = worshipExitLp
+        val worshipCaptionLp = worshipCaptionHost.layoutParams as FrameLayout.LayoutParams
+        worshipCaptionLp.setMargins(
+            0,
+            0,
+            0,
+            px(WorshipPolicy.captionBottomMarginDp(currentConfiguration.screenHeightDp)),
+        )
+        worshipCaptionHost.layoutParams = worshipCaptionLp
+        if (worshipActive) syncWorshipCaption()
 
         // Panel / drawer host geometry
         val panelWidthPx = px(layout.panelWidthDp.toFloat())
@@ -1060,8 +1288,15 @@ class ActivityShell(
         sheetContent.layoutParams = sheetContentLp
         sheetHost.applyLayout(layout)
 
-        // Side vs drawer settle
-        if (!drawerMode) {
+        // Side vs drawer settle (Worship hides all Studio panel chrome)
+        if (worshipActive) {
+            panelHost.animate().cancel()
+            panelHost.visibility = View.GONE
+            sheetHostFrame.visibility = View.GONE
+            scrim.visibility = View.GONE
+            applyContentRightInset(0)
+            syncWorshipCaption()
+        } else if (!drawerMode) {
             panelHost.animate().cancel()
             panelOpen = true
             panelHost.translationX = 0f
