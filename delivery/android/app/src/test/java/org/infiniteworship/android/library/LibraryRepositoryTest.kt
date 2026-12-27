@@ -725,4 +725,47 @@ class LibraryRepositoryTest {
         assertTrue(api.downloadedUrls.isEmpty())
         repo.close()
     }
+
+    @Test
+    fun applyServerSongsReplacesRowsPersistsCacheAndNeverFetches() {
+        val api = FakeApi()
+        val repo = repository(api)
+        repo.initialize()
+        val snapshots = ArrayList<LibrarySnapshot>()
+        repo.addListener { snapshots.add(it) }
+        val before = snapshots.size
+
+        repo.applyServerSongs(listOf(serverSong("imp_a"), serverSong("imp_b")))
+        assertEquals(0, api.fetchCalls)
+        assertTrue(snapshots.size > before)
+        val snapshot = snapshots.last()
+        assertEquals(
+            listOf(SeedSongParser.SEED_SONG_ID, "imp_a", "imp_b"),
+            snapshot.songs.map { it.songId },
+        )
+        assertFalse(snapshot.refreshing)
+        assertNull(snapshot.error)
+        @Suppress("UNCHECKED_CAST")
+        val mutable = snapshot.songs as MutableList<Song>
+        assertThrows(UnsupportedOperationException::class.java) { mutable.add(snapshot.songs[0]) }
+        val cached = SongParser.parseSongList(
+            File(temp.root, LibraryRepository.LIBRARY_CACHE_FILE).readText(),
+        )
+        assertEquals(listOf("imp_a", "imp_b"), cached.map { it.songId })
+
+        api.fetchError = BffException("offline")
+        repo.refreshLibrary()
+        assertEquals("offline", repo.currentSnapshot().error)
+        assertEquals(1, api.fetchCalls)
+        api.fetchError = null
+        repo.applyServerSongs(listOf(serverSong("imp_c")))
+        assertEquals(1, api.fetchCalls)
+        val recovered = repo.currentSnapshot()
+        assertNull(recovered.error)
+        assertEquals(
+            listOf(SeedSongParser.SEED_SONG_ID, "imp_c"),
+            recovered.songs.map { it.songId },
+        )
+        repo.close()
+    }
 }

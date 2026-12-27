@@ -191,6 +191,40 @@ class LibraryRepository(
         }
     }
 
+    /**
+     * Replace the server Library rows with an already-fetched `GET /api/songs`
+     * response (used by Catalog polling): persists the cache, rebuilds the
+     * seed-first snapshot, and dispatches listeners without issuing a network
+     * request. Cache-write failures are logged but do not block the snapshot.
+     */
+    fun applyServerSongs(songs: List<Song>) {
+        val fetched = songs.toList()
+        val task = Runnable {
+            if (closed) return@Runnable
+            ensureLocalLoaded()
+            if (closed) return@Runnable
+            try {
+                writeLibraryCache(fetched)
+            } catch (e: Exception) {
+                log("Library cache write failed", e)
+            }
+            val next = synchronized(lock) {
+                if (closed) return@Runnable
+                serverSongs = ArrayList(fetched)
+                refreshing = false
+                error = localError
+                snapshot = buildSnapshotLocked()
+                snapshot
+            }
+            dispatchListeners(next)
+        }
+        try {
+            executor.execute(task)
+        } catch (e: RejectedExecutionException) {
+            if (!closed) log("Library apply rejected", e)
+        }
+    }
+
     fun removeSong(song: Song, onResult: (Result<Unit>) -> Unit = {}) {
         val task = Runnable {
             ensureLocalLoaded()

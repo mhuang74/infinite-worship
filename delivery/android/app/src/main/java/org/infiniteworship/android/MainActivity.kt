@@ -23,6 +23,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import org.infiniteworship.android.audio.PlaybackService
 import org.infiniteworship.android.audio.PlaybackSettingsStore
+import org.infiniteworship.android.library.CatalogListener
+import org.infiniteworship.android.library.CatalogRepository
 import org.infiniteworship.android.library.LibraryListener
 import org.infiniteworship.android.library.LibraryRepository
 import org.infiniteworship.android.model.Beat
@@ -33,6 +35,7 @@ import org.infiniteworship.android.model.PlaybackState
 import org.infiniteworship.android.model.PlaybackStatus
 import org.infiniteworship.android.model.Song
 import org.infiniteworship.android.model.SongStatus
+import org.infiniteworship.android.net.BffClient
 import org.infiniteworship.android.policy.clampPlaybackSettings
 import org.infiniteworship.android.policy.parseLrc
 import org.infiniteworship.android.seed.SeedInstaller
@@ -41,6 +44,7 @@ import org.infiniteworship.android.trace.ChorusTrace
 import org.infiniteworship.android.trace.ChorusTraceResolver
 import org.infiniteworship.android.trace.ChorusTraceSource
 import org.infiniteworship.android.ui.ActivityShell
+import org.infiniteworship.android.ui.CatalogSheetView
 import org.infiniteworship.android.ui.LibrarySheetView
 import org.infiniteworship.android.ui.SheetKind
 import org.infiniteworship.android.ui.ShortcutRootLayout
@@ -85,10 +89,16 @@ class MainActivity : Activity() {
     private var currentLyricsText: String? = null
     private lateinit var libraryRepository: LibraryRepository
     private lateinit var librarySheet: LibrarySheetView
+    private lateinit var catalogRepository: CatalogRepository
+    private lateinit var catalogSheet: CatalogSheetView
     private var selectionToken = 0
     private var pendingSwitch: PendingSwitch? = null
     private val libraryListener = LibraryListener { snapshot ->
         if (::librarySheet.isInitialized) librarySheet.render(snapshot)
+    }
+    private val catalogListener = CatalogListener { snapshot ->
+        if (::catalogSheet.isInitialized) catalogSheet.render(snapshot)
+        if (::shell.isInitialized) shell.setCatalogEnabled(snapshot.enabled)
     }
     private var currentTrace: ChorusTrace? = null
     private var currentChars: List<Int> = emptyList()
@@ -168,6 +178,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         started = true
+        if (::catalogRepository.isInitialized) catalogRepository.onForegroundChanged(true)
         stage.setStageActive(started, resumed)
         val intent = Intent(this, PlaybackService::class.java)
         serviceBound = bindService(intent, serviceConnection, BIND_AUTO_CREATE)
@@ -189,6 +200,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         started = false
+        if (::catalogRepository.isInitialized) catalogRepository.onForegroundChanged(false)
         stage.setStageActive(started, resumed)
         updateKeepScreenOn()
         if (serviceBound) {
@@ -216,6 +228,11 @@ class MainActivity : Activity() {
         prefetchRunnable?.let { mainHandler.removeCallbacks(it) }
         prefetchRunnable = null
         mainHandler.removeCallbacksAndMessages(null)
+        if (::catalogRepository.isInitialized) {
+            catalogRepository.removeListener(catalogListener)
+            catalogRepository.close()
+        }
+        if (::catalogSheet.isInitialized) catalogSheet.destroy()
         if (::libraryRepository.isInitialized) {
             libraryRepository.removeListener(libraryListener)
             libraryRepository.close()
@@ -296,6 +313,16 @@ class MainActivity : Activity() {
         shell.onHudCatalog = { shell.openSheet(SheetKind.CATALOG) }
         shell.onHudSettings = { shell.openSheet(SheetKind.SETTINGS) }
         shell.onHudWorship = { handleWorship() }
+        shell.onSheetOpened = { kind ->
+            if (kind == SheetKind.CATALOG && ::catalogRepository.isInitialized) {
+                catalogRepository.onSheetOpened()
+            }
+        }
+        shell.onSheetClosed = { kind ->
+            if (kind == SheetKind.CATALOG && ::catalogRepository.isInitialized) {
+                catalogRepository.onSheetClosed()
+            }
+        }
         shell.onPlayPause = { handlePlayPause() }
         shell.onRestart = { handleRestart() }
         shell.onWorshipMode = { handleWorship() }
@@ -703,7 +730,7 @@ class MainActivity : Activity() {
                 }
                 val fallback = snapshot?.songs?.firstOrNull { it.status == SongStatus.READY }
                 if (fallback != null) {
-                    selectLibrarySong(fallback)
+                    selectReadySong(fallback)
                     return
                 }
                 shell.showToast(getString(R.string.iw_error_no_song), error = true)
@@ -751,6 +778,11 @@ class MainActivity : Activity() {
     private fun renderPlaybackState(state: PlaybackState) {
         stage.setPlaying(state.status == PlaybackStatus.PLAYING)
         shell.setPlaybackState(state.status)
+        if (::catalogSheet.isInitialized) {
+            catalogSheet.setPlayingSongId(
+                if (state.status == PlaybackStatus.PLAYING) state.song?.songId else null,
+            )
+        }
         if (state.status == PlaybackStatus.ERROR) {
             state.error?.let { showErrorOnce(it) }
         } else {
@@ -762,12 +794,12 @@ class MainActivity : Activity() {
                 PlaybackStatus.PLAYING, PlaybackStatus.PAUSED -> {
                     if (state.song?.songId == pending.targetSongId) {
                         pendingSwitch = null
-                        librarySheet.setSelecting(null)
+                        setSelectingSong(null)
                     }
                 }
                 PlaybackStatus.ERROR -> {
                     pendingSwitch = null
-                    librarySheet.setSelecting(null)
+                    setSelectingSong(null)
                     restorePreviousAfterFailedSwitch(pending)
                 }
                 PlaybackStatus.IDLE, PlaybackStatus.LOADING -> Unit
@@ -797,12 +829,20 @@ class MainActivity : Activity() {
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
 
     private fun setupLibrary() {
-        libraryRepository = LibraryRepository.create(applicationContext)
+        val api = BffClient(applicationContext)
+        libraryRepository = LibraryRepository.create(applicationContext, api)
+        catalogRepository = CatalogRepository.create(applicationContext, api, libraryRepository)
         librarySheet = LibrarySheetView(this).apply {
             onRefreshRequested = { libraryRepository.refreshLibrary() }
             onRetryRequested = { libraryRepository.refreshLibrary() }
-            onSongSelected = { selectLibrarySong(it) }
+            onSongSelected = { selectReadySong(it) }
             onRemoveConfirmed = { removeLibrarySong(it) }
+        }
+        catalogSheet = CatalogSheetView(this).apply {
+            onRetryRequested = { catalogRepository.loadCatalog() }
+            onQueryChanged = { catalogRepository.setQuery(it) }
+            onImportRequested = { catalogRepository.importSong(it) }
+            onPlayRequested = { selectReadySong(it) }
         }
         shell.sheetBody(SheetKind.LIBRARY).apply {
             removeAllViews()
@@ -814,26 +854,44 @@ class MainActivity : Activity() {
                 ),
             )
         }
+        shell.sheetBody(SheetKind.CATALOG).apply {
+            removeAllViews()
+            addView(
+                catalogSheet,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
         libraryRepository.addListener(libraryListener)
+        catalogRepository.addListener(catalogListener)
         librarySheet.render(libraryRepository.currentSnapshot())
+        catalogSheet.render(catalogRepository.currentSnapshot())
         libraryRepository.initialize()
         libraryRepository.refreshLibrary()
+        catalogRepository.preload()
     }
 
     private fun isSeedRemovedPersisted(): Boolean =
         getSharedPreferences(LibraryRepository.PREFS_NAME, MODE_PRIVATE)
             .getBoolean(LibraryRepository.KEY_SEED_REMOVED, false)
 
-    private fun selectLibrarySong(song: Song) {
+    private fun setSelectingSong(songId: String?) {
+        if (::librarySheet.isInitialized) librarySheet.setSelecting(songId)
+        if (::catalogSheet.isInitialized) catalogSheet.setSelecting(songId)
+    }
+
+    private fun selectReadySong(song: Song) {
         if (song.status != SongStatus.READY) return
         val local = service
         if (local == null) {
-            librarySheet.setSelecting(null)
+            setSelectingSong(null)
             shell.showToast(getString(R.string.iw_error_load_failed), error = true)
             return
         }
         if (local.currentState().status == PlaybackStatus.LOADING) {
-            librarySheet.setSelecting(null)
+            setSelectingSong(null)
             return
         }
         selectionToken += 1
@@ -843,13 +901,13 @@ class MainActivity : Activity() {
         if (local.currentState().status == PlaybackStatus.PLAYING) {
             local.pause()
         }
-        librarySheet.setSelecting(song.songId)
+        setSelectingSong(song.songId)
         libraryRepository.prepareSong(song) { result ->
             if (isFinishing || isDestroyed) return@prepareSong
             if (token != selectionToken) return@prepareSong
             val prepared = result.getOrNull()
             if (prepared == null) {
-                librarySheet.setSelecting(null)
+                setSelectingSong(null)
                 shell.showToast(
                     result.exceptionOrNull()?.message ?: getString(R.string.iw_error_load_failed),
                     error = true,
@@ -858,7 +916,7 @@ class MainActivity : Activity() {
             }
             val activeService = service
             if (activeService == null) {
-                librarySheet.setSelecting(null)
+                setSelectingSong(null)
                 shell.showToast(getString(R.string.iw_error_load_failed), error = true)
                 return@prepareSong
             }
@@ -888,7 +946,7 @@ class MainActivity : Activity() {
         if (loadedSongId == song.songId) {
             selectionToken += 1
             pendingSwitch = null
-            librarySheet.setSelecting(null)
+            setSelectingSong(null)
             local?.stop()
             val snapshot = if (::libraryRepository.isInitialized) {
                 libraryRepository.currentSnapshot()
