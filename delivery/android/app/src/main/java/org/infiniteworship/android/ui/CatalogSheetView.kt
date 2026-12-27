@@ -11,10 +11,12 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.infiniteworship.android.Design
 import org.infiniteworship.android.R
@@ -44,6 +46,11 @@ class CatalogSheetView(context: Context) : LinearLayout(context) {
     private var playingSongId: String? = null
     private var selectingSongId: String? = null
     private var suppressSearchChange = false
+    private var sheetActive = false
+    private var renderedRowCount = 0
+    private var renderedQuery: String? = null
+    private var observedScrollView: ScrollView? = null
+    private val scrollListener = ViewTreeObserver.OnScrollChangedListener { maybeLoadMoreRows() }
 
     private val statusMeta: TextView
     private val searchInput: EditText
@@ -176,7 +183,36 @@ class CatalogSheetView(context: Context) : LinearLayout(context) {
         rebuildRows()
     }
 
+    /** Build/release the Catalog rows only while the Catalog sheet is open. */
+    fun setSheetActive(active: Boolean) {
+        if (sheetActive == active) return
+        sheetActive = active
+        if (active) {
+            rebuildRows()
+            attachScrollWatcher()
+        } else {
+            detachScrollWatcher()
+            rowsContainer.removeAllViews()
+            renderedRowCount = 0
+            renderedQuery = null
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (sheetActive) attachScrollWatcher()
+    }
+
+    override fun onDetachedFromWindow() {
+        detachScrollWatcher()
+        super.onDetachedFromWindow()
+    }
+
     fun destroy() {
+        detachScrollWatcher()
+        sheetActive = false
+        renderedRowCount = 0
+        renderedQuery = null
         rowsContainer.removeAllViews()
         onRetryRequested = null
         onQueryChanged = null
@@ -213,26 +249,105 @@ class CatalogSheetView(context: Context) : LinearLayout(context) {
     }
 
     private fun rebuildRows() {
+        if (!sheetActive) {
+            rowsContainer.removeAllViews()
+            renderedRowCount = 0
+            renderedQuery = null
+            return
+        }
+        val queriesChanged = renderedQuery != snapshot.query
+        val previousCount = renderedRowCount
+        val scroll = observedScrollView
+        val preservedScrollY = if (!queriesChanged && previousCount > 0) scroll?.scrollY ?: 0 else 0
         rowsContainer.removeAllViews()
+        renderedRowCount = 0
         if (!snapshot.loaded && snapshot.error == null) {
+            renderedQuery = snapshot.query
             addEmptyMessage(context.getString(R.string.iw_catalog_loading))
             return
         }
-        if (snapshot.error != null && !snapshot.loaded) return
+        if (snapshot.error != null && !snapshot.loaded) {
+            renderedQuery = snapshot.query
+            return
+        }
         if (snapshot.loaded && snapshot.totalCount == 0) {
+            renderedQuery = snapshot.query
             addEmptyMessage(context.getString(R.string.iw_catalog_empty))
             return
         }
         if (snapshot.rows.isEmpty() && snapshot.query.isNotBlank()) {
+            renderedQuery = snapshot.query
             addEmptyMessage(context.getString(R.string.iw_catalog_no_match, snapshot.query.trim()))
             return
         }
-        for (row in snapshot.rows) {
+        val target = if (queriesChanged || previousCount <= 0) {
+            PAGE_SIZE
+        } else {
+            previousCount
+        }.coerceAtMost(snapshot.rows.size)
+        renderRows(target)
+        renderedQuery = snapshot.query
+        if (scroll != null) {
+            if (!queriesChanged && preservedScrollY > 0) {
+                scroll.post { scroll.scrollTo(0, preservedScrollY) }
+            } else if (queriesChanged) {
+                scroll.post { scroll.scrollTo(0, 0) }
+            }
+        }
+        if (renderedRowCount < snapshot.rows.size) rowsContainer.post { maybeLoadMoreRows() }
+    }
+
+    private fun appendNextPage() {
+        renderRows(minOf(renderedRowCount + PAGE_SIZE, snapshot.rows.size))
+        if (renderedRowCount < snapshot.rows.size) rowsContainer.post { maybeLoadMoreRows() }
+    }
+
+    private fun renderRows(target: Int) {
+        val rows = snapshot.rows
+        if (renderedRowCount >= target) return
+        val end = target.coerceAtMost(rows.size)
+        for (index in renderedRowCount until end) {
             rowsContainer.addView(
-                buildRow(row),
+                buildRow(rows[index]),
                 LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
+        renderedRowCount = end
+    }
+
+    private fun maybeLoadMoreRows() {
+        if (!sheetActive || renderedRowCount >= snapshot.rows.size) return
+        val scroll = observedScrollView ?: return
+        val scrollLoc = IntArray(2)
+        val rowsLoc = IntArray(2)
+        scroll.getLocationOnScreen(scrollLoc)
+        rowsContainer.getLocationOnScreen(rowsLoc)
+        val bottom = rowsLoc[1] + rowsContainer.height
+        if (bottom <= scrollLoc[1] + scroll.height + dp(context, 240f)) {
+            appendNextPage()
+        }
+    }
+
+    private fun attachScrollWatcher() {
+        if (observedScrollView != null) return
+        var parentView = parent
+        while (parentView != null) {
+            if (parentView is ScrollView) {
+                observedScrollView = parentView
+                parentView.viewTreeObserver.addOnScrollChangedListener(scrollListener)
+                parentView.post { maybeLoadMoreRows() }
+                return
+            }
+            parentView = parentView.parent
+        }
+    }
+
+    private fun detachScrollWatcher() {
+        val scroll = observedScrollView ?: return
+        if (scroll.viewTreeObserver.isAlive) {
+            scroll.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
+        }
+        observedScrollView = null
     }
 
     private fun addEmptyMessage(message: String) {
@@ -479,5 +594,9 @@ class CatalogSheetView(context: Context) : LinearLayout(context) {
     private fun formatClock(seconds: Double): String {
         val total = floor(seconds.coerceAtLeast(0.0)).toInt()
         return String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 30
     }
 }

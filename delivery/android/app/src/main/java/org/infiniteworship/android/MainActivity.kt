@@ -447,6 +447,7 @@ class MainActivity : Activity() {
         shell.onHudSettings = { shell.openSheet(SheetKind.SETTINGS) }
         shell.onHudWorship = { handleWorship() }
         shell.onSheetOpened = { kind ->
+            if (::catalogSheet.isInitialized) catalogSheet.setSheetActive(kind == SheetKind.CATALOG)
             if (kind == SheetKind.CATALOG && ::catalogRepository.isInitialized) {
                 catalogSheetOpen = true
                 catalogRepository.onSheetOpened()
@@ -455,11 +456,14 @@ class MainActivity : Activity() {
             }
         }
         shell.onSheetClosed = { kind ->
-            if (kind == SheetKind.CATALOG && ::catalogRepository.isInitialized) {
-                catalogSheetOpen = false
-                catalogRepository.onSheetClosed()
-                applyCatalogLoadingSnapshot(catalogRepository.currentSnapshot())
-                refreshLoading()
+            if (kind == SheetKind.CATALOG) {
+                if (::catalogSheet.isInitialized) catalogSheet.setSheetActive(false)
+                if (::catalogRepository.isInitialized) {
+                    catalogSheetOpen = false
+                    catalogRepository.onSheetClosed()
+                    applyCatalogLoadingSnapshot(catalogRepository.currentSnapshot())
+                    refreshLoading()
+                }
             }
         }
         shell.onPlayPause = { handlePlayPause() }
