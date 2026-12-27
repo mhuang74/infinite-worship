@@ -34,6 +34,7 @@ import org.infiniteworship.android.model.PlaybackState
 import org.infiniteworship.android.model.PlaybackStatus
 import org.infiniteworship.android.model.Song
 import org.infiniteworship.android.policy.clampPlaybackSettings
+import org.infiniteworship.android.policy.normalizePlaybackSections
 import org.infiniteworship.android.policy.parseLrc
 import java.io.File
 import java.io.IOException
@@ -44,8 +45,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Started foreground playback service (issue #91): owns PCM decoding, the
- * linear playback runner (seam for #92's remix AudioEngine), media
- * notification, framework MediaSession, audio focus/headset pause handling,
+ * remix AudioEngine runner (issue #92), media notification, framework
+ * MediaSession, audio focus/headset pause handling,
  * and the `iw:playback` partial wake lock held only while PLAYING.
  */
 class PlaybackService : Service() {
@@ -74,7 +75,7 @@ class PlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var state: PlaybackState = PlaybackState()
-    private var playback: LinearPlaybackRunner? = null
+    private var playback: AudioEngineRunner? = null
     private var currentSource: PcmSource? = null
     @Volatile
     private var currentPcmFile: File? = null
@@ -115,7 +116,7 @@ class PlaybackService : Service() {
         }
     }
 
-    private val runnerCallbacks = object : LinearPlaybackRunner.Callbacks {
+    private val runnerCallbacks = object : AudioEngineRunner.Callbacks {
         override fun onBeat(beat: Beat) {
             onMain {
                 if (destroyed) return@onMain
@@ -130,22 +131,6 @@ class PlaybackService : Service() {
                 if (destroyed) return@onMain
                 Log.i(TAG, "jump count=${jump.count} from=${jump.from.id} to=${jump.to.id}")
                 listeners.forEach { it.onJump(jump) }
-            }
-        }
-
-        override fun onEnded() {
-            onMain {
-                if (destroyed) return@onMain
-                if (state.status == PlaybackStatus.PLAYING) {
-                    releaseWakeLock()
-                    abandonAudioFocus()
-                    updateState(
-                        state.copy(status = PlaybackStatus.PAUSED),
-                        logState = true,
-                    )
-                    updateSessionAndNotification()
-                    if (!activityBound) stopForegroundAndSelfIfUnbound()
-                }
             }
         }
 
@@ -165,6 +150,7 @@ class PlaybackService : Service() {
         decoder = PcmDecoder(pcmDir)
         notificationManager = getSystemService(NotificationManager::class.java)
         audioManager = getSystemService(AudioManager::class.java)
+        currentSettings = PlaybackSettingsStore.load(this)
         createNotificationChannel()
         session = MediaSession(this, SESSION_TAG).apply {
             setCallback(
@@ -327,7 +313,6 @@ class PlaybackService : Service() {
         val runner = playback
         val wasPlaying = state.status == PlaybackStatus.PLAYING
         runner?.pause()
-        if (runner != null) mixerFlush(runner)
         abandonAudioFocus()
         releaseWakeLock()
         if (wasPlaying || state.status == PlaybackStatus.ERROR || state.status == PlaybackStatus.LOADING) {
@@ -396,6 +381,7 @@ class PlaybackService : Service() {
     fun setPlaybackSettings(settings: PlaybackSettings) = onMain {
         val clamped = clampPlaybackSettings(settings)
         currentSettings = clamped
+        PlaybackSettingsStore.save(this, clamped)
         playback?.setPlaybackSettings(clamped)
     }
 
@@ -428,6 +414,8 @@ class PlaybackService : Service() {
             if (cancel.get() || loadToken.get() != token) throw PcmDecodeCancelledException()
             val source = FilePcmSource(decoded.file, decoded.sampleRate)
             newSource = source
+            val timelineOffsetSec = computeTimelineOffset(lyrics, song.sections, source)
+            if (cancel.get() || loadToken.get() != token) throw PcmDecodeCancelledException()
             mainHandler.post {
                 if (destroyed || token != loadToken.get()) {
                     try {
@@ -437,7 +425,7 @@ class PlaybackService : Service() {
                     if (decoded.file != currentPcmFile) decoded.file.delete()
                     return@post
                 }
-                onLoadSuccess(song, beats, lyrics, decoded, source)
+                onLoadSuccess(song, beats, lyrics, decoded, source, timelineOffsetSec)
             }
         } catch (e: PcmDecodeCancelledException) {
             try {
@@ -475,6 +463,7 @@ class PlaybackService : Service() {
         lyrics: List<LyricLine>?,
         decoded: DecodedPcm,
         newSource: FilePcmSource,
+        timelineOffsetSec: Double,
     ) {
         if (destroyed) {
             newSource.close()
@@ -484,8 +473,17 @@ class PlaybackService : Service() {
         currentLoadCancel = null
         val oldPlayback = playback
         val oldSource = currentSource
-        val newRunner = LinearPlaybackRunner(decoded.sampleRate, newSource, beats, runnerCallbacks, mainHandler)
-        newRunner.setPlaybackSettings(currentSettings)
+        val newRunner = AudioEngineRunner(
+            sampleRate = decoded.sampleRate,
+            source = newSource,
+            beats = beats,
+            lyrics = lyrics,
+            sections = song.sections,
+            timelineOffsetSec = timelineOffsetSec,
+            initialSettings = currentSettings,
+            callbacks = runnerCallbacks,
+            handler = mainHandler,
+        )
         playback = newRunner
         currentSource = newSource
         currentPcmFile = decoded.file
@@ -546,17 +544,8 @@ class PlaybackService : Service() {
             playback?.pause()
         } catch (_: Throwable) {
         }
-        playback?.let { mixerFlush(it) }
         abandonAudioFocus()
         releaseWakeLock()
-    }
-
-    private fun mixerFlush(runner: LinearPlaybackRunner) {
-        // LinearPlaybackRunner.pause already flushes its mixer when active;
-        // stop() clears queued voices and resets the resume position otherwise.
-        if (state.status != PlaybackStatus.PLAYING && state.status != PlaybackStatus.PAUSED) {
-            runner.stop()
-        }
     }
 
     private fun resolveRequiredLocalUrl(url: String?, label: String): File {
@@ -568,6 +557,22 @@ class PlaybackService : Service() {
         val file = File(path)
         if (!file.isFile) throw PcmDecodeException("$label file not found: ${file.absolutePath}")
         return file
+    }
+
+    private fun computeTimelineOffset(
+        lyrics: List<LyricLine>?,
+        sections: List<org.infiniteworship.android.model.SongSection>?,
+        source: PcmSource,
+    ): Double {
+        val hasLyrics = lyrics != null && lyrics.size >= 2
+        val hasSections = normalizePlaybackSections(sections).isNotEmpty()
+        if (!hasLyrics && !hasSections) return 0.0
+        return try {
+            estimateLeadingSilenceOffset(source)
+        } catch (e: Exception) {
+            Log.w(TAG, "Leading-silence offset estimate failed", e)
+            0.0
+        }
     }
 
     private fun contentHashFor(song: Song): String {
