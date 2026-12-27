@@ -192,8 +192,11 @@ chmod +x /tmp/iw-fleet/device-lock.sh
 Rules for every worker:
 
 - Wrap the **entire device test sequence** (install, launch, taps, dumpsys,
-  screenshots, screenrecord, logcat) in one lock acquisition. Do not lock each
-  `adb` call separately, and never run adb outside the lock:
+  screenshots, screenrecord, logcat) in one lock acquisition. This includes
+  Gradle tasks that touch the device, such as `./gradlew installDebug` and
+  `connectedAndroidTest`, not just direct `adb` calls. Do not lock each `adb`
+  call separately, and never run adb or device-touching Gradle tasks outside
+  the lock:
 
 ```bash
 flock /tmp/iw-android-device.lock bash -c '
