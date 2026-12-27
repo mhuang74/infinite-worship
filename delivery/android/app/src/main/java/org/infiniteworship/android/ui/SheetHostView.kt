@@ -116,12 +116,14 @@ class SheetFrameView(context: Context, val kind: SheetKind) : LinearLayout(conte
 class SheetHostView(context: Context) : FrameLayout(context) {
     var onCloseRequested: (() -> Unit)? = null
     var onSettingsChanged: ((PlaybackSettings) -> Unit)? = null
+    var onWorshipPinChange: (() -> Unit)? = null
 
     private val frames: Map<SheetKind, SheetFrameView> = SheetKind.values().associateWith { kind ->
         SheetFrameView(context, kind).also { frame -> frame.visibility = View.GONE }
     }
     private val settingsView: SettingsSheetView = SettingsSheetView(context).apply {
         onSettingsChanged = { settings -> this@SheetHostView.onSettingsChanged?.invoke(settings) }
+        onWorshipPinChange = { this@SheetHostView.onWorshipPinChange?.invoke() }
     }
     private var current: SheetKind? = null
 
@@ -163,6 +165,10 @@ class SheetHostView(context: Context) : FrameLayout(context) {
 
     fun showSettingsError(message: String?) {
         settingsView.showError(message)
+    }
+
+    fun setHasWorshipPin(hasPin: Boolean) {
+        settingsView.setHasWorshipPin(hasPin)
     }
 
     fun applyLayout(layout: ShellLayout) {

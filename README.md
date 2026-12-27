@@ -109,6 +109,12 @@ and irreversible — see the checklist in `AGENTS.md`:
 - [ ] Delete the legacy public ECR images (`public.ecr.aws/u4p9h6o7/mhuang74/infinite-worship` — 16 images)
 - [ ] Decommission the Graviton host (`t4g.medium` running docker-compose) — none exists in the current AWS account; verify other accounts/regions
 
+## Android Kiosk Mode
+
+Kiosk Mode locks the Android app for public-place tablet display so the rendered characters can be viewed without leaving the app. It uses Android screen pinning, with a one-time warning per install that the system unpin gesture can dismiss it. Exiting requires the 4–6 digit Kiosk PIN, or the build-time admin recovery code (`-Piw.adminCode=...`, default `24681357`), which exits and clears the stored PIN.
+
+Recovery while pinned: `adb shell am force-stop org.infiniteworship.android` (unlocks screen pinning; the app resumes Kiosk Mode on next launch if a PIN is stored), or clear app data with `adb shell pm clear org.infiniteworship.android` (also clears the stored PIN).
+
 ## License
 
 Apache License 2.0 — see the [LICENSE](LICENSE) file.

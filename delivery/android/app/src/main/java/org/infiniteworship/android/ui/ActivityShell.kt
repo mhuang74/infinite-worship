@@ -68,6 +68,7 @@ class ActivityShell(
     var onBeatGlowChanged: ((Boolean) -> Unit)? = null
     var onPlaybackSettingsChanged: ((PlaybackSettings) -> Unit)? = null
     var onExitWorship: (() -> Unit)? = null
+    var onChangeWorshipPin: (() -> Unit)? = null
 
     private val density = activity.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
@@ -97,12 +98,7 @@ class ActivityShell(
     private val hudTopRow = LinearLayout(activity)
     private val brandView = LinearLayout(activity)
     private val brandEyebrow: TextView
-    private val brandTitleRow = LinearLayout(activity)
-    private val brandTitle: TextView
-    private val brandEm: TextView
     private val telemetryGroup = LinearLayout(activity)
-    private val thetaReadout: HudReadout
-    private val kReadout: HudReadout
     private val fpsReadout: HudReadout
     private val actionsFlow: FlowLayout
     private val libraryButton: Button
@@ -121,6 +117,9 @@ class ActivityShell(
 
     // Caption
     private val captionHost = LinearLayout(activity)
+
+    // Loading overlay
+    private val loadingOverlay = LoadingOverlayView(activity)
 
     // Worship chrome (issue #97)
     private val worshipCaptionHost = LinearLayout(activity)
@@ -152,12 +151,8 @@ class ActivityShell(
     private val toastHideRunnable = Runnable { hideToast() }
 
     private var lastPlaybackStatus = PlaybackStatus.IDLE
-    private var lastThetaMilli = Int.MIN_VALUE
-    private var lastActiveK = Int.MIN_VALUE
     private var lastFps = Int.MIN_VALUE
     private var lastTracePoints = Int.MIN_VALUE
-    private var lastThetaText = ""
-    private var lastKText = ""
     private var lastFpsText = ""
     private var lastTraceText = ""
 
@@ -178,57 +173,15 @@ class ActivityShell(
             tracking = 0.22f,
         ).apply { maxLines = 1 }
         brandView.addView(brandEyebrow)
-        brandTitleRow.orientation = LinearLayout.HORIZONTAL
-        brandTitleRow.gravity = Gravity.CENTER_VERTICAL
-        brandTitle = monoText(
-            activity,
-            activity.getString(R.string.iw_brand_title),
-            13f,
-            R.color.iw_ink,
-            bold = true,
-            tracking = 0.13f,
-        ).apply { maxLines = 1 }
-        brandEm = monoText(
-            activity,
-            activity.getString(R.string.iw_brand_em),
-            13f,
-            R.color.iw_muted,
-            tracking = 0.13f,
-        ).apply { maxLines = 1 }
-        brandTitleRow.addView(brandTitle)
-        brandTitleRow.addView(
-            brandEm,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = px(4f) },
-        )
-        brandView.addView(
-            brandTitleRow,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = px(3f) },
-        )
 
         telemetryGroup.orientation = LinearLayout.HORIZONTAL
         telemetryGroup.gravity = Gravity.CENTER_VERTICAL
         telemetryGroup.contentDescription = "Live telemetry"
         telemetryGroup.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        thetaReadout = buildReadout(
-            activity.getString(R.string.iw_readout_theta_label),
-            activity.getString(R.string.iw_readout_theta_default),
-        )
-        kReadout = buildReadout(
-            activity.getString(R.string.iw_readout_k_label),
-            activity.getString(R.string.iw_readout_k_default),
-        )
         fpsReadout = buildReadout(
             activity.getString(R.string.iw_readout_fps_label),
             activity.getString(R.string.iw_readout_fps_empty),
         )
-        telemetryGroup.addView(thetaReadout.root)
-        telemetryGroup.addView(kReadout.root)
         telemetryGroup.addView(fpsReadout.root)
 
         actionsFlow = FlowLayout(activity).apply {
@@ -495,6 +448,7 @@ class ActivityShell(
         sheetHostFrame.visibility = View.GONE
         sheetHost.onCloseRequested = { closeSheet() }
         sheetHost.onSettingsChanged = { onPlaybackSettingsChanged?.invoke(it) }
+        sheetHost.onWorshipPinChange = { onChangeWorshipPin?.invoke() }
 
         // ---- Toast ----
         toastView = monoText(
@@ -588,6 +542,14 @@ class ActivityShell(
             ),
         )
         root.addView(
+            loadingOverlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ),
+        )
+        root.addView(
             toastView,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -632,6 +594,14 @@ class ActivityShell(
         sheetHost.showSettingsError(message)
     }
 
+    fun setHasWorshipPin(hasPin: Boolean) {
+        sheetHost.setHasWorshipPin(hasPin)
+    }
+
+    fun setLoadingMessage(message: String?) {
+        loadingOverlay.setMessage(message)
+    }
+
     fun setChorus(sourceLabel: String, text: String) {
         controlSurface.setChorus(sourceLabel, text)
     }
@@ -648,23 +618,6 @@ class ActivityShell(
         omega: Double,
         beatMeter: Float,
     ) {
-        val thetaMilli = (theta * 1000.0).roundToInt()
-        if (thetaMilli != lastThetaMilli) {
-            lastThetaMilli = thetaMilli
-            val formatted = String.format(Locale.ROOT, "%.3f", theta)
-            if (formatted != lastThetaText) {
-                lastThetaText = formatted
-                thetaReadout.value.text = formatted
-            }
-        }
-        if (activeK != lastActiveK) {
-            lastActiveK = activeK
-            val formatted = "$activeK / 1024"
-            if (formatted != lastKText) {
-                lastKText = formatted
-                kReadout.value.text = formatted
-            }
-        }
         if (fps != lastFps) {
             lastFps = fps
             val formatted = if (fps > 0) fps.toString() else activity.getString(R.string.iw_readout_fps_empty)
@@ -831,6 +784,7 @@ class ActivityShell(
             return
         }
         clearTransitions()
+        notifySheetClosed()
         sheetHostFrame.animate().cancel()
         sheetHost.close()
         sheetHostFrame.visibility = View.GONE
@@ -1151,30 +1105,22 @@ class ActivityShell(
         hudRoot.removeAllViews()
         brandEyebrow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 8f else 9f)
         brandEyebrow.letterSpacing = if (compact) 0.18f else 0.22f
-        brandTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 10f else 13f)
-        brandTitle.letterSpacing = if (compact) 0.10f else 0.13f
-        brandEm.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 10f else 13f)
-        brandTitleRow.visibility = if (layout.tiny) View.GONE else View.VISIBLE
-        brandEm.visibility = if (compact) View.GONE else View.VISIBLE
 
         val readoutLabelSp = if (compact) 7f else 8f
         val readoutValueSp = if (compact) 10f else 12f
         val readoutMinWidth = px(if (compact) 62f else 72f)
-        val readoutGap = px(if (compact) 14f else 20f)
-        for ((index, readout) in listOf(thetaReadout, kReadout, fpsReadout).withIndex()) {
-            readout.label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, readoutLabelSp)
-            readout.value.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, readoutValueSp)
-            readout.label.letterSpacing = 0.14f
-            readout.value.letterSpacing = 0.04f
-            readout.root.minimumWidth = readoutMinWidth
-            val lp = readout.root.layoutParams as? LinearLayout.LayoutParams
-                ?: LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-            lp.marginStart = if (index == 0) 0 else readoutGap
-            readout.root.layoutParams = lp
-        }
+        fpsReadout.label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, readoutLabelSp)
+        fpsReadout.value.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, readoutValueSp)
+        fpsReadout.label.letterSpacing = 0.14f
+        fpsReadout.value.letterSpacing = 0.04f
+        fpsReadout.root.minimumWidth = readoutMinWidth
+        val readoutLp = fpsReadout.root.layoutParams as? LinearLayout.LayoutParams
+            ?: LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        readoutLp.marginStart = 0
+        fpsReadout.root.layoutParams = readoutLp
         fpsReadout.root.visibility = if (compact) View.GONE else View.VISIBLE
 
         actionsFlow.hGapPx = px(if (compact) 5f else 8f)

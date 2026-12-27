@@ -1,3 +1,7 @@
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -19,6 +23,27 @@ android {
             .get()
             .trimEnd('/')
         buildConfigField("String", "BFF_BASE_URL", "\"$bffBaseUrl\"")
+
+        val adminCode = providers.gradleProperty("iw.adminCode")
+            .orElse("24681357")
+            .get()
+        buildConfigField("String", "ADMIN_CODE", "\"$adminCode\"")
+
+        val gitCommit = try {
+            val process = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+                .directory(rootProject.projectDir)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().readText().trim()
+            if (process.waitFor() == 0 && output.isNotEmpty()) output else "unknown"
+        } catch (_: Exception) {
+            "unknown"
+        }
+        val buildTime = DateTimeFormatter.ISO_INSTANT.format(
+            Instant.now().truncatedTo(ChronoUnit.SECONDS),
+        )
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
     }
 
     buildTypes {

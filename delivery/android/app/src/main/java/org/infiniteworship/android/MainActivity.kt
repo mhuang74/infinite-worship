@@ -2,6 +2,7 @@ package org.infiniteworship.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -17,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -24,12 +26,20 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import org.infiniteworship.android.audio.PlaybackService
 import org.infiniteworship.android.audio.PlaybackSettingsStore
+import org.infiniteworship.android.device.KioskMode
+import org.infiniteworship.android.device.PinCheck
+import org.infiniteworship.android.device.WorshipPinPolicy
+import org.infiniteworship.android.device.WorshipPinStore
 import org.infiniteworship.android.library.CatalogListener
 import org.infiniteworship.android.library.CatalogRepository
+import org.infiniteworship.android.library.CatalogRowState
+import org.infiniteworship.android.library.CatalogSnapshot
 import org.infiniteworship.android.library.LibraryListener
 import org.infiniteworship.android.library.LibraryRepository
 import org.infiniteworship.android.model.Beat
@@ -51,6 +61,9 @@ import org.infiniteworship.android.trace.ChorusTraceSource
 import org.infiniteworship.android.ui.ActivityShell
 import org.infiniteworship.android.ui.CatalogSheetView
 import org.infiniteworship.android.ui.LibrarySheetView
+import org.infiniteworship.android.ui.LoadingPhase
+import org.infiniteworship.android.ui.LoadingPolicy
+import org.infiniteworship.android.ui.LoadingSignals
 import org.infiniteworship.android.ui.SheetKind
 import org.infiniteworship.android.ui.ShortcutRootLayout
 import org.infiniteworship.android.ui.WorshipPolicy
@@ -101,10 +114,14 @@ class MainActivity : Activity() {
     private var pendingSwitch: PendingSwitch? = null
     private val libraryListener = LibraryListener { snapshot ->
         if (::librarySheet.isInitialized) librarySheet.render(snapshot)
+        lastLibraryRefreshing = snapshot.refreshing
+        refreshLoading()
     }
     private val catalogListener = CatalogListener { snapshot ->
         if (::catalogSheet.isInitialized) catalogSheet.render(snapshot)
         if (::shell.isInitialized) shell.setCatalogEnabled(snapshot.enabled)
+        applyCatalogLoadingSnapshot(snapshot)
+        refreshLoading()
     }
     private var currentTrace: ChorusTrace? = null
     private var currentChars: List<Int> = emptyList()
@@ -119,7 +136,17 @@ class MainActivity : Activity() {
     private var escapeHandledOnDown = false
     private var needsRebindReset = true
     private var pendingWorshipPlay = false
+    private var kioskRequestPending = false
     private var powerSaveReceiverRegistered = false
+    private var pinDialog: AlertDialog? = null
+    private var loadingSignals = LoadingSignals()
+    private var lastLibraryRefreshing = false
+    private var lastCatalogLoading = false
+    private var lastCatalogPending = false
+    private var catalogSheetOpen = false
+    private var preparingSongId: String? = null
+    private var characterBuilding = false
+    private var traceResolving = false
     private val powerSaveReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             updateKeepScreenOn()
@@ -166,6 +193,10 @@ class MainActivity : Activity() {
             if (pendingWorshipPlay) {
                 pendingWorshipPlay = false
                 ensurePlaybackForWorship()
+                if (local.currentState().status == PlaybackStatus.IDLE && !pendingPlay) {
+                    loadingSignals = loadingSignals.copy(worshipEntering = false)
+                    refreshLoading()
+                }
             }
         }
 
@@ -196,6 +227,8 @@ class MainActivity : Activity() {
         }
         setupLibrary()
         loadSeedAndTrace()
+        refreshLoading()
+        maybeResumeWorship()
     }
 
     override fun onStart() {
@@ -205,6 +238,7 @@ class MainActivity : Activity() {
         stage.setStageActive(started, resumed)
         registerPowerSaveReceiver()
         if (!shell.isWorshipMode()) applyStudioSystemBars()
+        if (::shell.isInitialized && shell.isWorshipMode()) ensureWorshipForegroundState()
         if (!serviceBound) {
             val intent = Intent(this, PlaybackService::class.java)
             serviceBound = bindService(intent, serviceConnection, BIND_AUTO_CREATE)
@@ -214,13 +248,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (KioskMode.isInLockTask(this)) kioskRequestPending = false
         stage.setStageActive(started, resumed)
         if (!shell.isWorshipMode()) applyStudioSystemBars()
+        if (::shell.isInitialized && shell.isWorshipMode()) ensureWorshipForegroundState()
         updateKeepScreenOn()
     }
 
     override fun onPause() {
         resumed = false
+        kioskRequestPending = false
         stage.setStageActive(started, resumed)
         updateKeepScreenOn()
         super.onPause()
@@ -228,11 +265,6 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         started = false
-        if (shell.isWorshipMode()) {
-            shell.exitWorship(returnFocus = false)
-            exitImmersiveMode()
-            clearKeepScreenOn()
-        }
         if (::catalogRepository.isInitialized) catalogRepository.onForegroundChanged(false)
         stage.setStageActive(started, resumed)
         updateKeepScreenOn()
@@ -294,8 +326,9 @@ class MainActivity : Activity() {
         needsRebindReset = true
         if (!::shell.isInitialized) return
         if (shell.isWorshipMode()) {
-            shell.exitWorship(returnFocus = false)
-            exitImmersiveMode()
+            ensureWorshipForegroundState()
+            updateKeepScreenOn()
+            return
         }
         val local = service
         if (started && local != null) {
@@ -397,6 +430,7 @@ class MainActivity : Activity() {
         shell = ActivityShell(this, root, stage)
         chorusStrip = shell.chorusStrip
         wireShellCallbacks()
+        shell.setHasWorshipPin(WorshipPinStore.hasPin(this))
         (root as? ShortcutRootLayout)?.onShortcutKey = { keyCode ->
             when (keyCode) {
                 KeyEvent.KEYCODE_SPACE -> handlePlayPause()
@@ -414,18 +448,25 @@ class MainActivity : Activity() {
         shell.onHudWorship = { handleWorship() }
         shell.onSheetOpened = { kind ->
             if (kind == SheetKind.CATALOG && ::catalogRepository.isInitialized) {
+                catalogSheetOpen = true
                 catalogRepository.onSheetOpened()
+                applyCatalogLoadingSnapshot(catalogRepository.currentSnapshot())
+                refreshLoading()
             }
         }
         shell.onSheetClosed = { kind ->
             if (kind == SheetKind.CATALOG && ::catalogRepository.isInitialized) {
+                catalogSheetOpen = false
                 catalogRepository.onSheetClosed()
+                applyCatalogLoadingSnapshot(catalogRepository.currentSnapshot())
+                refreshLoading()
             }
         }
         shell.onPlayPause = { handlePlayPause() }
         shell.onRestart = { handleRestart() }
         shell.onWorshipMode = { handleWorship() }
         shell.onExitWorship = { handleExitWorship() }
+        shell.onChangeWorshipPin = { handleChangeWorshipPin() }
         shell.onClearTrace = { handleClearTrace() }
         shell.onResetView = { handleResetView() }
         shell.onEpicyclesChanged = { value ->
@@ -564,6 +605,8 @@ class MainActivity : Activity() {
         stage.setChorus(0, 0)
         chorusStrip.setTrace(null)
         shell.setSpectrum(null)
+        traceResolving = true
+        refreshLoading()
         repository = CharacterRepository(applicationContext)
         stage.onTelemetry = TelemetryListener { theta, activeK, fps, tracePoints, omega ->
             shell.setTelemetry(theta, activeK, fps, tracePoints, omega, stage.beatMeterLevel())
@@ -592,6 +635,8 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     seedSong = song
                     seedReady = true
+                    traceResolving = false
+                    refreshLoading()
                     if (currentSong == null) {
                         currentSong = song
                         currentLyricsText = lyricsText
@@ -611,6 +656,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     seedReady = true
+                    traceResolving = false
+                    refreshLoading()
                     if (currentSong == null) {
                         val fallback = ChorusTraceResolver.resolve("", null, null)
                         currentLyricsText = null
@@ -680,6 +727,8 @@ class MainActivity : Activity() {
         val repo = repository ?: return
         val chars = currentChars
         if (chars.isEmpty()) {
+            characterBuilding = false
+            refreshLoading()
             stage.setCharacter(null)
             shell.setSpectrum(null)
             chorusStrip.setCollecting(false)
@@ -691,6 +740,8 @@ class MainActivity : Activity() {
         charRequestToken += 1
         val token = charRequestToken
         if (!Character.isValidCodePoint(codePoint) || Character.charCount(codePoint) != 1) {
+            characterBuilding = false
+            refreshLoading()
             stage.setCharacter(null)
             shell.setSpectrum(null)
             onCharacterReady(null)
@@ -698,6 +749,8 @@ class MainActivity : Activity() {
         }
         generation += 1
         val char = codePoint.toChar()
+        characterBuilding = true
+        refreshLoading()
         stage.setCharacter(null)
         shell.setSpectrum(null)
         chorusStrip.setCollecting(true)
@@ -711,6 +764,8 @@ class MainActivity : Activity() {
 
     private fun onCharacterReady(character: FourierCharacter?) {
         chorusStrip.setCollecting(false)
+        characterBuilding = false
+        refreshLoading()
         if (character == null) {
             // CharacterRepository caches null; leave the stage awaiting a
             // renderable character rather than crashing on an unsupported glyph.
@@ -829,8 +884,12 @@ class MainActivity : Activity() {
         currentLyricsText = lyricsText
         generation += 1
         charRequestToken += 1
+        traceResolving = true
+        refreshLoading()
         val lyrics = parseLyricsOrNull(lyricsText)
         val trace = ChorusTraceResolver.resolve(song?.title.orEmpty(), song?.sections, lyrics)
+        traceResolving = false
+        refreshLoading()
         currentTrace = trace
         currentChars = trace.chars
         currentCharIndex = 0
@@ -911,10 +970,109 @@ class MainActivity : Activity() {
             shell.onWorshipTouch()
             return
         }
+        if (!WorshipPinStore.hasPin(this)) {
+            showCreatePinDialog {
+                promptPinningWarningIfNeeded { startWorship() }
+            }
+            return
+        }
+        promptPinningWarningIfNeeded { startWorship() }
+    }
+
+    private fun promptPinningWarningIfNeeded(onProceed: () -> Unit) {
+        if (isPinningWarned()) {
+            onProceed()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.iw_kiosk_warning_title)
+            .setMessage(R.string.iw_kiosk_fallback_warning)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.iw_kiosk_continue) { _, _ ->
+                setPinningWarned()
+                onProceed()
+            }
+            .show()
+    }
+
+    private fun startWorship() {
+        if (!::shell.isInitialized) return
+        if (shell.isWorshipMode()) {
+            shell.onWorshipTouch()
+            return
+        }
         shell.enterWorship()
+        setWorshipPersisted(true)
         enterImmersiveMode()
+        loadingSignals = loadingSignals.copy(worshipEntering = true)
+        refreshLoading()
         ensurePlaybackForWorship()
+        val activeStatus = service?.currentState()?.status
+        if (activeStatus == PlaybackStatus.PLAYING ||
+            activeStatus == PlaybackStatus.PAUSED ||
+            activeStatus == PlaybackStatus.ERROR ||
+            (activeStatus == PlaybackStatus.IDLE && !pendingPlay)
+        ) {
+            loadingSignals = loadingSignals.copy(worshipEntering = false)
+            refreshLoading()
+        }
         updateKeepScreenOn()
+        if (started && resumed) requestKioskStart()
+    }
+
+    private fun maybeResumeWorship() {
+        if (!isWorshipPersisted()) return
+        if (!WorshipPinStore.hasPin(this)) {
+            setWorshipPersisted(false)
+            return
+        }
+        if (::shell.isInitialized && !shell.isWorshipMode()) {
+            startWorship()
+        }
+    }
+
+    private fun ensureWorshipForegroundState() {
+        if (!::shell.isInitialized || !shell.isWorshipMode()) return
+        enterImmersiveMode()
+        shell.onWorshipTouch()
+        if (KioskMode.isInLockTask(this)) {
+            kioskRequestPending = false
+            return
+        }
+        if (started && resumed) requestKioskStart()
+    }
+
+    private fun requestKioskStart() {
+        if (KioskMode.isInLockTask(this)) {
+            kioskRequestPending = false
+            return
+        }
+        if (kioskRequestPending) return
+        kioskRequestPending = true
+        val locked = KioskMode.startKiosk(this)
+        if (!locked) {
+            kioskRequestPending = false
+            if (started && resumed) {
+                shell.showToast(getString(R.string.iw_kiosk_unavailable), error = true)
+            }
+        }
+    }
+
+    private fun worshipPrefs() =
+        getSharedPreferences(PREFS_WORSHIP_UI, MODE_PRIVATE)
+
+    private fun isWorshipPersisted(): Boolean =
+        worshipPrefs().getBoolean(KEY_WORSHIP_ACTIVE, false)
+
+    private fun setWorshipPersisted(active: Boolean) {
+        worshipPrefs().edit().putBoolean(KEY_WORSHIP_ACTIVE, active).commit()
+    }
+
+    private fun isPinningWarned(): Boolean =
+        worshipPrefs().getBoolean(KEY_PINNING_WARNED, false)
+
+    private fun setPinningWarned() {
+        worshipPrefs().edit().putBoolean(KEY_PINNING_WARNED, true).commit()
     }
 
     private fun handleWorshipToggle() {
@@ -925,14 +1083,226 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun handleExitWorship(returnFocus: Boolean = true) {
+    private fun handleExitWorship() {
         if (!::shell.isInitialized || !shell.isWorshipMode()) return
-        shell.exitWorship(returnFocus)
+        if (pinDialog?.isShowing == true) return
+        showExitPinDialog()
+    }
+
+    private fun showExitPinDialog() {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = getString(R.string.iw_worship_pin_enter)
+            maxLines = 1
+        }
+        val error = TextView(this).apply {
+            setTextColor(getColor(R.color.iw_danger))
+            visibility = View.GONE
+        }
+        body.addView(input)
+        body.addView(error)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.iw_exit_worship)
+            .setView(body)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.iw_worship_pin_unlock, null)
+            .setNeutralButton(R.string.iw_worship_pin_use_admin, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                when (WorshipPinStore.verifyPin(this, input.text.toString())) {
+                    PinCheck.OK -> {
+                        dialog.dismiss()
+                        finishExitWorship()
+                    }
+                    PinCheck.WRONG, PinCheck.NOT_SET -> {
+                        error.setText(R.string.iw_worship_pin_wrong)
+                        error.visibility = View.VISIBLE
+                        input.setText("")
+                    }
+                }
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                dialog.dismiss()
+                showAdminCodeDialog()
+            }
+        }
+        dialog.setOnDismissListener {
+            if (pinDialog === dialog) pinDialog = null
+        }
+        pinDialog = dialog
+        dialog.show()
+    }
+
+    private fun showAdminCodeDialog() {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = getString(R.string.iw_worship_pin_admin_hint)
+            maxLines = 1
+        }
+        val error = TextView(this).apply {
+            setTextColor(getColor(R.color.iw_danger))
+            visibility = View.GONE
+        }
+        body.addView(input)
+        body.addView(error)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.iw_worship_admin_title)
+            .setView(body)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.iw_worship_pin_unlock, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (WorshipPinPolicy.validateAdminCode(input.text.toString(), BuildConfig.ADMIN_CODE)) {
+                    WorshipPinStore.clearPin(this)
+                    if (::shell.isInitialized) shell.setHasWorshipPin(false)
+                    dialog.dismiss()
+                    finishExitWorship()
+                } else {
+                    error.setText(R.string.iw_worship_admin_wrong)
+                    error.visibility = View.VISIBLE
+                    input.setText("")
+                }
+            }
+        }
+        pinDialog = dialog
+        dialog.setOnDismissListener {
+            if (pinDialog === dialog) pinDialog = null
+        }
+        dialog.show()
+    }
+
+    private fun showCreatePinDialog(onCreated: () -> Unit) {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val message = TextView(this).apply {
+            text = getString(R.string.iw_worship_pin_create)
+        }
+        val enter = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = getString(R.string.iw_worship_pin_enter)
+            maxLines = 1
+        }
+        val confirm = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = getString(R.string.iw_worship_pin_confirm)
+            maxLines = 1
+        }
+        val error = TextView(this).apply {
+            setTextColor(getColor(R.color.iw_danger))
+            visibility = View.GONE
+        }
+        body.addView(message)
+        body.addView(enter)
+        body.addView(confirm)
+        body.addView(error)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.iw_worship_pin_title)
+            .setView(body)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.iw_worship_pin_save, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val pin = enter.text.toString()
+                val confirmPin = confirm.text.toString()
+                val code = WorshipPinPolicy.validateNewPin(pin, confirmPin)
+                if (code != null) {
+                    val messageRes = when (code) {
+                        "length" -> R.string.iw_worship_pin_length
+                        "digits" -> R.string.iw_worship_pin_digits
+                        else -> R.string.iw_worship_pin_mismatch
+                    }
+                    error.setText(messageRes)
+                    error.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                if (!WorshipPinStore.setPin(this, pin)) {
+                    error.setText(R.string.iw_worship_pin_save_failed)
+                    error.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                if (::shell.isInitialized) shell.setHasWorshipPin(true)
+                dialog.dismiss()
+                onCreated()
+            }
+        }
+        pinDialog = dialog
+        dialog.setOnDismissListener {
+            if (pinDialog === dialog) pinDialog = null
+        }
+        dialog.show()
+    }
+
+    private fun handleChangeWorshipPin() {
+        if (!WorshipPinStore.hasPin(this)) return
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val prompt = TextView(this).apply {
+            text = getString(R.string.iw_worship_pin_current_prompt)
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = getString(R.string.iw_worship_pin_enter)
+            maxLines = 1
+        }
+        val error = TextView(this).apply {
+            setTextColor(getColor(R.color.iw_danger))
+            visibility = View.GONE
+        }
+        body.addView(prompt)
+        body.addView(input)
+        body.addView(error)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.iw_worship_pin_current_title)
+            .setView(body)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.iw_worship_pin_unlock, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (WorshipPinStore.verifyPin(this, input.text.toString()) == PinCheck.OK) {
+                    dialog.dismiss()
+                    showCreatePinDialog {}
+                } else {
+                    error.setText(R.string.iw_worship_pin_wrong)
+                    error.visibility = View.VISIBLE
+                    input.setText("")
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun finishExitWorship() {
+        if (!::shell.isInitialized) return
+        kioskRequestPending = false
+        KioskMode.stopKiosk(this)
+        setWorshipPersisted(false)
+        loadingSignals = loadingSignals.copy(worshipEntering = false)
+        refreshLoading()
+        shell.exitWorship(returnFocus = true)
         exitImmersiveMode()
         // Issue #97: Worship exit removes FLAG_KEEP_SCREEN_ON. The next
         // playback/lifecycle/power-save/Worship-entry evaluation may re-apply it.
         clearKeepScreenOn()
     }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
 
     private fun ensurePlaybackForWorship() {
         val local = service
@@ -951,6 +1321,8 @@ class MainActivity : Activity() {
         if (!::shell.isInitialized) return
         selectionToken += 1
         pendingSwitch = null
+        preparingSongId = null
+        refreshLoading()
         if (::librarySheet.isInitialized) librarySheet.setSelecting(null)
         if (serviceSong != null) {
             seedReady = true
@@ -1012,6 +1384,14 @@ class MainActivity : Activity() {
     private fun renderPlaybackState(state: PlaybackState) {
         stage.setPlaying(state.status == PlaybackStatus.PLAYING)
         shell.setPlaybackState(state.status)
+        loadingSignals = loadingSignals.copy(playbackLoading = state.status == PlaybackStatus.LOADING)
+        if (state.status != PlaybackStatus.LOADING) {
+            loadingSignals = loadingSignals.copy(worshipEntering = false)
+        }
+        if (state.status == PlaybackStatus.PLAYING || state.status == PlaybackStatus.ERROR) {
+            if (preparingSongId != null) preparingSongId = null
+        }
+        refreshLoading()
         if (::catalogSheet.isInitialized) {
             catalogSheet.setPlayingSongId(
                 if (state.status == PlaybackStatus.PLAYING) state.song?.songId else null,
@@ -1129,6 +1509,41 @@ class MainActivity : Activity() {
         if (::catalogSheet.isInitialized) catalogSheet.setSelecting(songId)
     }
 
+    private fun applyCatalogLoadingSnapshot(snapshot: CatalogSnapshot) {
+        lastCatalogLoading = catalogSheetOpen && snapshot.loading
+        lastCatalogPending = catalogSheetOpen &&
+            (snapshot.importingHash != null ||
+                snapshot.pendingHash != null ||
+                snapshot.rows.any {
+                    it.state == CatalogRowState.IMPORTING || it.state == CatalogRowState.ANALYZING
+                })
+    }
+
+    private fun refreshLoading() {
+        if (!::shell.isInitialized) return
+        val phase = LoadingPolicy.phase(
+            loadingSignals.copy(
+                songSwitching = preparingSongId != null,
+                songPreparing = preparingSongId != null,
+                characterBuilding = characterBuilding,
+                traceResolving = traceResolving,
+                libraryRefreshing = lastLibraryRefreshing,
+                catalogLoading = lastCatalogLoading,
+                catalogPending = lastCatalogPending,
+            ),
+        )
+        val message = when (phase) {
+            LoadingPhase.LOADING_SONG -> getString(R.string.iw_loading_song)
+            LoadingPhase.PREPARING_SONG -> getString(R.string.iw_loading_preparing)
+            LoadingPhase.ENTERING_WORSHIP -> getString(R.string.iw_loading_worship)
+            LoadingPhase.BUILDING_CHARACTER -> getString(R.string.iw_loading_character)
+            LoadingPhase.REFRESHING_LIBRARY -> getString(R.string.iw_loading_refresh)
+            LoadingPhase.ANALYZING_SONG -> getString(R.string.iw_loading_analyzing)
+            null -> null
+        }
+        shell.setLoadingMessage(message)
+    }
+
     private fun selectReadySong(song: Song) {
         if (song.status != SongStatus.READY) return
         val local = service
@@ -1149,11 +1564,21 @@ class MainActivity : Activity() {
             local.pause()
         }
         setSelectingSong(song.songId)
+        preparingSongId = song.songId
+        refreshLoading()
         libraryRepository.prepareSong(song) { result ->
             if (isFinishing || isDestroyed) return@prepareSong
-            if (token != selectionToken) return@prepareSong
+            if (token != selectionToken) {
+                if (preparingSongId == song.songId) {
+                    preparingSongId = null
+                    refreshLoading()
+                }
+                return@prepareSong
+            }
             val prepared = result.getOrNull()
             if (prepared == null) {
+                preparingSongId = null
+                refreshLoading()
                 setSelectingSong(null)
                 shell.showToast(
                     result.exceptionOrNull()?.message ?: getString(R.string.iw_error_load_failed),
@@ -1163,6 +1588,8 @@ class MainActivity : Activity() {
             }
             val activeService = service
             if (activeService == null) {
+                preparingSongId = null
+                refreshLoading()
                 setSelectingSong(null)
                 shell.showToast(getString(R.string.iw_error_load_failed), error = true)
                 return@prepareSong
@@ -1171,6 +1598,8 @@ class MainActivity : Activity() {
             requestNotificationPermissionIfNeeded()
             pendingSwitch = PendingSwitch(token, previousSong, previousLyrics, prepared.songId)
             switchSong(prepared, lyricsText)
+            preparingSongId = null
+            refreshLoading()
             activeService.loadSong(prepared, autoplay = true)
         }
     }
@@ -1193,6 +1622,8 @@ class MainActivity : Activity() {
         if (loadedSongId == song.songId) {
             selectionToken += 1
             pendingSwitch = null
+            preparingSongId = null
+            refreshLoading()
             setSelectingSong(null)
             local?.stop()
             val snapshot = if (::libraryRepository.isInitialized) {
@@ -1233,5 +1664,8 @@ class MainActivity : Activity() {
     companion object {
         private const val TAG = "IW"
         private const val REQUEST_NOTIFICATIONS = 9106
+        private const val PREFS_WORSHIP_UI = "worship_ui"
+        private const val KEY_WORSHIP_ACTIVE = "worship_active"
+        private const val KEY_PINNING_WARNED = "pinning_warned"
     }
 }

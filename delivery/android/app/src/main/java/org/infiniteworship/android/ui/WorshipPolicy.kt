@@ -2,7 +2,7 @@ package org.infiniteworship.android.ui
 
 import org.infiniteworship.android.visual.GlyphRasterizer
 
-/** Pure rules for Worship Mode and keep-screen-on policy (issue #97). */
+/** Pure rules for Kiosk Mode and keep-screen-on policy (issue #97). */
 object WorshipPolicy {
     const val HIDDEN_EXIT_ALPHA: Float = 0.28f
 

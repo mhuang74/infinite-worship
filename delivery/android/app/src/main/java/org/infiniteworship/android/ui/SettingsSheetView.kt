@@ -1,11 +1,15 @@
 package org.infiniteworship.android.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.infiniteworship.android.BuildConfig
 import org.infiniteworship.android.R
 import org.infiniteworship.android.model.PlaybackSettings
 import org.infiniteworship.android.policy.clampPlaybackSettings
@@ -20,8 +24,10 @@ import kotlin.math.roundToInt
 class SettingsSheetView(context: Context) : LinearLayout(context) {
 
     var onSettingsChanged: ((PlaybackSettings) -> Unit)? = null
+    var onWorshipPinChange: (() -> Unit)? = null
 
     private val errorView: TextView
+    private val pinSection: LinearLayout
 
     private val remixSlider: IwSlider
     private val remixOutput: TextView
@@ -202,7 +208,52 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
 
         sliders = listOf(remix, shortest, crossfade, zone, zoneLevel, escape)
         setSettings(PlaybackSettings.DEFAULT)
+        pinSection = buildPinSection(context)
+        addView(pinSection)
         addAboutSection(context)
+    }
+
+    private fun buildPinSection(context: Context): LinearLayout {
+        val section = LinearLayout(context).apply {
+            orientation = VERTICAL
+            visibility = View.GONE
+        }
+        section.addView(
+            monoText(
+                context,
+                context.getString(R.string.iw_settings_section_worship_pin).uppercase(Locale.ROOT),
+                9f,
+                R.color.iw_muted,
+                bold = true,
+                tracking = 0.18f,
+            ),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(context, 24f)
+                bottomMargin = dp(context, 11f)
+            },
+        )
+        val changeButton = ghostButton(
+            context,
+            context.getString(R.string.iw_settings_change_pin),
+        ) {
+            onWorshipPinChange?.invoke()
+        }
+        applyButtonMetrics(changeButton, 38f, 12f, 8f, 10f, 0.11f)
+        section.addView(
+            changeButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        return section
+    }
+
+    fun setHasWorshipPin(hasPin: Boolean) {
+        pinSection.visibility = if (hasPin) View.VISIBLE else View.GONE
     }
 
     private fun addAboutSection(context: Context) {
@@ -236,6 +287,14 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
         )
+        val webappUrl = context.getString(R.string.iw_about_webapp_url)
+        val authorUrl = context.getString(R.string.iw_about_author_url)
+        fun openUrl(url: String) = View.OnClickListener {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
         addView(
             monoText(
                 context,
@@ -243,11 +302,73 @@ class SettingsSheetView(context: Context) : LinearLayout(context) {
                 11f,
                 R.color.iw_amber,
                 tracking = 0.08f,
+            ).apply {
+                isClickable = true
+                isFocusable = true
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(context, 48f)
+                setPadding(0, dp(context, 14f), 0, dp(context, 14f))
+                setOnClickListener(openUrl(authorUrl))
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(context, 4f) },
+        )
+        addView(
+            monoText(
+                context,
+                webappUrl,
+                10f,
+                R.color.iw_cyan,
+                tracking = 0.04f,
+            ).apply {
+                isClickable = true
+                isFocusable = true
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(context, 48f)
+                setPadding(0, dp(context, 14f), 0, dp(context, 14f))
+                setOnClickListener(openUrl(webappUrl))
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        addView(
+            monoText(
+                context,
+                context.getString(R.string.iw_about_build_info).uppercase(Locale.ROOT),
+                9f,
+                R.color.iw_muted,
+                bold = true,
+                tracking = 0.18f,
             ),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(context, 10f) },
+            ).apply {
+                topMargin = dp(context, 20f)
+                bottomMargin = dp(context, 8f)
+            },
+        )
+        val buildLines = listOf(
+            context.getString(R.string.iw_about_build_version, BuildConfig.VERSION_NAME),
+            context.getString(R.string.iw_about_build_datetime, BuildConfig.BUILD_TIME),
+            context.getString(R.string.iw_about_build_commit, BuildConfig.GIT_COMMIT),
+        ).joinToString("\n")
+        addView(
+            monoText(
+                context,
+                buildLines,
+                10f,
+                R.color.iw_ink_dim,
+                tracking = 0.04f,
+            ).apply { setLineSpacing(0f, 1.35f) },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
         )
     }
 
