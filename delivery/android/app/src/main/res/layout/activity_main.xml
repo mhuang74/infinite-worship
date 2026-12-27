@@ -1,98 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Placeholder stage shell (issue #85/#91): OpenDesign background + frozen
-  tokens, seed status line, and provisional playback transport controls.
-  Issue #93 replaces the placeholder with the full shell.
+  Stage root (issue #90): the full-screen Fourier stage, chorus strip/caption,
+  footer telemetry, and temporary host controls are built programmatically by
+  MainActivity. Issue #93 replaces the temporary controls with the full shell.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/iw_background"
-    android:fitsSystemWindows="false">
-
-    <LinearLayout
-        android:id="@+id/placeholderContent"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:padding="@dimen/iw_space_20"
-        android:gravity="center_vertical">
-
-        <TextView
-            android:id="@+id/brandEyebrow"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="@string/iw_brand_eyebrow"
-            android:textColor="@color/iw_amber"
-            android:textSize="@dimen/iw_text_brand_eyebrow"
-            android:letterSpacing="0.22" />
-
-        <TextView
-            android:id="@+id/brandTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/iw_space_3"
-            android:fontFamily="monospace"
-            android:text="@string/iw_brand_title"
-            android:textColor="@color/iw_ink"
-            android:textSize="@dimen/iw_text_brand_title"
-            android:textStyle="bold"
-            android:letterSpacing="0.13" />
-
-        <TextView
-            android:id="@+id/seedStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/iw_space_20"
-            android:fontFamily="monospace"
-            android:textColor="@color/iw_cyan"
-            android:textSize="@dimen/iw_text_readout_value"
-            android:letterSpacing="0.04" />
-
-        <TextView
-            android:id="@+id/seedDetail"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/iw_space_6"
-            android:fontFamily="sans-serif"
-            android:textColor="@color/iw_muted"
-            android:textSize="@dimen/iw_text_help"
-            android:lineSpacingMultiplier="1.4" />
-
-        <LinearLayout
-            android:id="@+id/transportRow"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/iw_space_20"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/playPauseButton"
-                style="@style/IW.Button.Primary"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/iw_play"
-                android:contentDescription="@string/iw_play" />
-
-            <Button
-                android:id="@+id/restartButton"
-                style="@style/IW.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/iw_space_6"
-                android:text="@string/iw_restart"
-                android:contentDescription="@string/iw_restart" />
-
-            <Button
-                android:id="@+id/stopButton"
-                style="@style/IW.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/iw_space_6"
-                android:text="@string/iw_stop"
-                android:contentDescription="@string/iw_stop" />
-        </LinearLayout>
-    </LinearLayout>
-</FrameLayout>
+    android:fitsSystemWindows="false" />
