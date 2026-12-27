@@ -54,6 +54,7 @@ object SongParser {
             sections = parseSongSections(obj["sections"]),
             createdAt = obj["created_at"].asNullableString("created_at"),
             seedLocal = false,
+            composer = obj["composer"].asNullableString("composer"),
         )
     }
 

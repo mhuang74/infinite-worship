@@ -116,4 +116,25 @@
     <string name="iw_restart_aria">Restart playback</string>
     <string name="iw_error_no_song">No song loaded.</string>
     <string name="iw_stage_awaiting">AWAITING PATH</string>
+
+    <!-- Library sheet (issue #94) -->
+    <string name="iw_library_refresh">Refresh</string>
+    <string name="iw_library_retry">Retry</string>
+    <string name="iw_library_loading">Loading Library…</string>
+    <string name="iw_library_empty">No songs in your Library.</string>
+    <string name="iw_library_empty_help">Import songs from the Catalog.</string>
+    <string name="iw_library_count">%1$d SONGS</string>
+    <string name="iw_library_refreshing">REFRESHING…</string>
+    <string name="iw_library_selecting">LOADING…</string>
+    <string name="iw_library_removing">REMOVING…</string>
+    <string name="iw_library_remove">Remove</string>
+    <string name="iw_library_cancel">Cancel</string>
+    <string name="iw_library_remove_confirm">Remove from Library?</string>
+    <string name="iw_library_remove_aria">Remove %1$s from your library</string>
+    <string name="iw_library_remove_confirm_aria">Confirm remove %1$s from your library</string>
+    <string name="iw_library_refresh_aria">Refresh library</string>
+    <string name="iw_library_retry_aria">Retry loading library</string>
+    <string name="iw_library_select_aria">Play %1$s</string>
+    <string name="iw_error_load_failed">Could not load song.</string>
+    <string name="iw_error_remove_failed">Could not remove song.</string>
 </resources>
