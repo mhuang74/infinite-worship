@@ -126,7 +126,7 @@ class ActivityShell(
     private val worshipCaptionHost = LinearLayout(activity)
     private val worshipCaptionLabel: TextView
     private val worshipCaptionChar: TextView
-    private val cjkTypeface: Typeface = resolveCjkTypeface()
+    private val cjkTypeface: Typeface = resolveCjkTypeface(activity)
     private var worshipActive = false
     private val hideWorshipChromeRunnable = Runnable { setWorshipChromeHidden(true) }
 

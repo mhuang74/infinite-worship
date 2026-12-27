@@ -93,6 +93,8 @@ class FourierVisualizerView @JvmOverloads constructor(
     private var lastTelemetryNs = 0L
     private var beatLevel = 0f
     private var beatTarget = 0f
+    private var focalBeatLevel = 0f
+    private var focalBeatTarget = 0f
 
     private var viewWidth = 0
     private var viewHeight = 0
@@ -233,7 +235,10 @@ class FourierVisualizerView @JvmOverloads constructor(
             lastFrameNs = 0L
             lastDrawNs = 0L
         }
-        if (!playing) beatTarget = 0f
+        if (!playing) {
+            beatTarget = 0f
+            focalBeatTarget = 0f
+        }
         requestFrameIfNeeded()
         invalidate()
     }
@@ -270,8 +275,9 @@ class FourierVisualizerView @JvmOverloads constructor(
         if (beatGlow == enabled) return
         beatGlow = enabled
         if (!enabled) {
-            // Let the existing level decay smoothly to zero (design factor 7).
+            // Let the existing levels decay smoothly to zero (design factor 7).
             beatTarget = 0f
+            focalBeatTarget = 0f
         }
         requestFrameIfNeeded()
         invalidate()
@@ -281,7 +287,9 @@ class FourierVisualizerView @JvmOverloads constructor(
     fun setTransitionActive(active: Boolean) {
         if (transitionActive == active) return
         transitionActive = active
-        if (timeline.playing || beatLevel > 0f || gestureActive || scrollGestureActive || transitionActive) {
+        if (timeline.playing || beatLevel > 0f || focalBeatLevel > 0f ||
+            gestureActive || scrollGestureActive || transitionActive
+        ) {
             scheduleFrame()
         } else {
             cancelFrame()
@@ -323,6 +331,8 @@ class FourierVisualizerView @JvmOverloads constructor(
         clearTraceState()
         beatTarget = 0f
         beatLevel = 0f
+        focalBeatTarget = 0f
+        focalBeatLevel = 0f
         ensureTipCapacity()
         updateActiveCount()
         invalidate()
@@ -343,6 +353,8 @@ class FourierVisualizerView @JvmOverloads constructor(
         clearTraceState()
         beatTarget = 0f
         beatLevel = 0f
+        focalBeatTarget = 0f
+        focalBeatLevel = 0f
         ensureTipCapacity()
         updateActiveCount()
         invalidate()
@@ -364,7 +376,9 @@ class FourierVisualizerView @JvmOverloads constructor(
 
     fun onAudibleBeat(arrivalCount: Int) {
         if (!beatGlow || !timeline.playing) return
-        beatTarget = max(beatTarget, if (arrivalCount % 4 == 0) 1f else 0.65f)
+        val accent = arrivalCount % 4 == 0
+        beatTarget = max(beatTarget, if (accent) 1f else 0.65f)
+        focalBeatTarget = max(focalBeatTarget, if (accent) 1f else 0.78f)
         requestFrameIfNeeded()
     }
 
@@ -428,7 +442,9 @@ class FourierVisualizerView @JvmOverloads constructor(
             cancelFrame()
             return
         }
-        if (gestureActive || scrollGestureActive || transitionActive || timeline.playing || beatLevel > 0f) {
+        if (gestureActive || scrollGestureActive || transitionActive || timeline.playing ||
+            beatLevel > 0f || focalBeatLevel > 0f
+        ) {
             scheduleFrame()
         }
     }
@@ -488,24 +504,35 @@ class FourierVisualizerView @JvmOverloads constructor(
             }
         }
 
-        val stillActive = timeline.playing || beatLevel > 0f || gestureActive || scrollGestureActive || transitionActive
+        val stillActive = timeline.playing || beatLevel > 0f || focalBeatLevel > 0f ||
+            gestureActive || scrollGestureActive || transitionActive
         if (stillActive) scheduleFrame() else cancelFrame()
     }
 
     private fun updateBeat(dt: Float): Float {
         var target = 0f
+        var focalTarget = 0f
         if (beatGlow) {
             if (timeline.playing) {
                 target = beatTarget
                 beatTarget *= exp((-dt * 7.0).toDouble()).toFloat()
                 if (beatTarget < 0.001f) beatTarget = 0f
+                focalTarget = focalBeatTarget
+                focalBeatTarget *= exp((-dt * 5.5).toDouble()).toFloat()
+                if (focalBeatTarget < 0.001f) focalBeatTarget = 0f
             } else {
                 beatTarget = 0f
+                focalBeatTarget = 0f
             }
+        } else {
+            focalBeatTarget = 0f
         }
         val smoothing = 1.0 - exp((-dt * 7.0).toDouble())
         beatLevel += (target - beatLevel) * smoothing.toFloat()
         if (beatLevel < 0.0005f) beatLevel = 0f
+        val focalSmoothing = 1.0 - exp((-dt * 8.5).toDouble())
+        focalBeatLevel += (focalTarget - focalBeatLevel) * focalSmoothing.toFloat()
+        if (focalBeatLevel < 0.0005f) focalBeatLevel = 0f
         return beatLevel
     }
 
@@ -555,7 +582,9 @@ class FourierVisualizerView @JvmOverloads constructor(
             floatArrayOf(0f, 0.6f, 1f),
             Shader.TileMode.CLAMP,
         )
-        val focalMaxRadius = (if (reduceMotion) 10f else 14f) * density + 18f * density
+        val focalBaseRadius = (if (reduceMotion) 10f else 14f) * density
+        val focalPulseRadius = (if (reduceMotion) 13f else 26f) * density
+        val focalMaxRadius = focalBaseRadius + focalPulseRadius
         focalGradient = RadialGradient(
             0f,
             0f,
@@ -651,7 +680,7 @@ class FourierVisualizerView @JvmOverloads constructor(
 
         drawTrace(canvas, beat)
         if (count > 0) {
-            drawFocalPoint(canvas, tipScreenX[count], tipScreenY[count], beat)
+            drawFocalPoint(canvas, tipScreenX[count], tipScreenY[count])
         }
     }
 
@@ -915,9 +944,12 @@ class FourierVisualizerView @JvmOverloads constructor(
     private var edgeRightY = FloatArray(FourierCharacter.MAX_POINTS)
 
 
-    private fun drawFocalPoint(canvas: Canvas, x: Float, y: Float, beat: Float) {
-        val radius = (if (reduceMotion) 10f else 14f) * density + beat * 18f * density
-        val maxRadius = (if (reduceMotion) 10f else 14f) * density + 18f * density
+    private fun drawFocalPoint(canvas: Canvas, x: Float, y: Float) {
+        val focalBaseRadius = (if (reduceMotion) 10f else 14f) * density
+        val focalPulseRadius = (if (reduceMotion) 13f else 26f) * density
+        val maxRadius = focalBaseRadius + focalPulseRadius
+        val focal = focalBeatLevel
+        val radius = focalBaseRadius + focal * focalPulseRadius
         canvas.save()
         // Focal gradient is built at the origin with max radius, then scaled.
         val s = if (maxRadius > 0f) radius / maxRadius else 1f
@@ -926,7 +958,8 @@ class FourierVisualizerView @JvmOverloads constructor(
         focalGlowPaint.shader = focalGradient
         canvas.drawCircle(0f, 0f, maxRadius, focalGlowPaint)
         canvas.restore()
-        canvas.drawCircle(x, y, (2.2f + beat * 0.8f) * density, focalCorePaint)
+        val corePulse = if (reduceMotion) 0.6f else 1.4f
+        canvas.drawCircle(x, y, (2.2f + focal * corePulse) * density, focalCorePaint)
     }
 
     // ---------------------------------------------------------------------

@@ -172,57 +172,73 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        // 1. Chorus Lyrics (read-only)
-        val chorusMetaView = metaText(context, "—")
-        chorusMeta = chorusMetaView
-        val chorusSection = newSection(context, R.string.iw_section_chorus_lyrics, chorusMetaView)
-        chorusSection.addView(
-            fieldLabel(context, context.getString(R.string.iw_field_chorus_text)).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = dp(context, 6f) }
-            },
-        )
-        val cjkTypeface = resolveCjkTypeface()
-        val chorusTextView = TextView(context).apply {
-            typeface = cjkTypeface
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(context.getColor(R.color.iw_ink))
-            letterSpacing = 0.04f
-            setLineSpacing(0f, 1.55f)
-            includeFontPadding = false
-            text = context.getString(R.string.iw_stage_still_collecting)
-            setTextIsSelectable(false)
+        // 1. Playback
+        val runMeta = metaText(context, context.getString(R.string.iw_state_paused))
+        runStateMeta = runMeta
+        val playbackSection = newSection(context, R.string.iw_section_playback, runMeta)
+        val play = primaryButton(context, context.getString(R.string.iw_play)) { onPlayPause?.invoke() }.apply {
+            contentDescription = context.getString(R.string.iw_play_aria)
         }
-        chorusText = chorusTextView
-        val box = MaxHeightScrollView(context).apply {
-            isFillViewport = true
-            overScrollMode = View.OVER_SCROLL_NEVER
-            isVerticalScrollBarEnabled = true
-            background = context.getDrawable(R.drawable.iw_input_surface)
-            setPadding(dp(context, 11f), dp(context, 9f), dp(context, 11f), dp(context, 9f))
-            minHeightPx = dp(context, 76f)
-            maxHeightPx = (150f * resources.configuration.fontScale * resources.displayMetrics.density).toInt()
-            addView(
-                chorusTextView,
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+        playButton = play
+        val restart = ghostButton(context, context.getString(R.string.iw_restart)) { onRestart?.invoke() }.apply {
+            contentDescription = context.getString(R.string.iw_restart_aria)
         }
-        chorusBox = box
-        chorusSection.addView(
-            chorusBox,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        chorusSection.addView(
-            helpText(context, context.getString(R.string.iw_help_chorus_lyrics)).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = dp(context, 8f) }
-            },
-        )
-        addBodySection(bodyContent, chorusSection, divider = true)
+        restartButton = restart
+        val worship = ghostButton(context, context.getString(R.string.iw_worship_mode)) {
+            onWorshipMode?.invoke()
+        }.apply {
+            contentDescription = context.getString(R.string.iw_worship_mode)
+        }
+        worshipModeButton = worship
+        val clear = ghostButton(context, context.getString(R.string.iw_clear_trace)) { onClearTrace?.invoke() }.apply {
+            contentDescription = context.getString(R.string.iw_clear_trace)
+        }
+        clearButton = clear
+        val reset = ghostButton(context, context.getString(R.string.iw_action_reset_view)) {
+            onResetView?.invoke()
+        }.apply {
+            contentDescription = context.getString(R.string.iw_action_reset_view)
+        }
+        resetButton = reset
+
+        val gap = dp(context, 7f)
+        val restartParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = gap
+        }
+        actionGapStart.add(restartParams)
+        val rowWorshipParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = gap }
+        actionGapTop.add(rowWorshipParams)
+        val resetParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = gap
+        }
+        actionGapStart.add(resetParams)
+        val rowLastParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = gap }
+        actionGapTop.add(rowLastParams)
+
+        val row1 = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            addView(play, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(restart, restartParams)
+        }
+        val rowWorship = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            addView(worship, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val rowLast = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            addView(clear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(reset, resetParams)
+        }
+        playbackSection.addView(row1)
+        playbackSection.addView(rowWorship, rowWorshipParams)
+        playbackSection.addView(rowLast, rowLastParams)
+        addBodySection(bodyContent, playbackSection, divider = true)
 
         // 2. Motion
         val motionMeta = metaText(context, context.getString(R.string.iw_meta_dft_n))
@@ -300,75 +316,7 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
         switchRows.add(bridgesRow.row)
         addBodySection(bodyContent, layersSection, divider = true)
 
-        // 4. Playback
-        val runMeta = metaText(context, context.getString(R.string.iw_state_paused))
-        runStateMeta = runMeta
-        val playbackSection = newSection(context, R.string.iw_section_playback, runMeta)
-        val play = primaryButton(context, context.getString(R.string.iw_play)) { onPlayPause?.invoke() }.apply {
-            contentDescription = context.getString(R.string.iw_play_aria)
-        }
-        playButton = play
-        val restart = ghostButton(context, context.getString(R.string.iw_restart)) { onRestart?.invoke() }.apply {
-            contentDescription = context.getString(R.string.iw_restart_aria)
-        }
-        restartButton = restart
-        val worship = ghostButton(context, context.getString(R.string.iw_worship_mode)) {
-            onWorshipMode?.invoke()
-        }.apply {
-            contentDescription = context.getString(R.string.iw_worship_mode)
-        }
-        worshipModeButton = worship
-        val clear = ghostButton(context, context.getString(R.string.iw_clear_trace)) { onClearTrace?.invoke() }.apply {
-            contentDescription = context.getString(R.string.iw_clear_trace)
-        }
-        clearButton = clear
-        val reset = ghostButton(context, context.getString(R.string.iw_action_reset_view)) {
-            onResetView?.invoke()
-        }.apply {
-            contentDescription = context.getString(R.string.iw_action_reset_view)
-        }
-        resetButton = reset
-
-        val gap = dp(context, 7f)
-        val restartParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = gap
-        }
-        actionGapStart.add(restartParams)
-        val rowWorshipParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = gap }
-        actionGapTop.add(rowWorshipParams)
-        val resetParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = gap
-        }
-        actionGapStart.add(resetParams)
-        val rowLastParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = gap }
-        actionGapTop.add(rowLastParams)
-
-        val row1 = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            addView(play, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(restart, restartParams)
-        }
-        val rowWorship = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            addView(worship, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        val rowLast = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            addView(clear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(reset, resetParams)
-        }
-        playbackSection.addView(row1)
-        playbackSection.addView(rowWorship, rowWorshipParams)
-        playbackSection.addView(rowLast, rowLastParams)
-        addBodySection(bodyContent, playbackSection, divider = true)
-
-        // 5. Beat Glow
+        // 4. Beat Glow
         val beatMeta = metaText(context, context.getString(R.string.iw_meta_idle))
         beatStateMeta = beatMeta
         val beatSection = newSection(context, R.string.iw_section_beat_glow, beatMeta)
@@ -416,7 +364,7 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
         )
         addBodySection(bodyContent, beatSection, divider = true)
 
-        // 6. Harmonic Spectrum
+        // 5. Harmonic Spectrum
         val spectrumMeta = metaText(context, context.getString(R.string.iw_meta_top20))
         val spectrumSection = newSection(context, R.string.iw_section_harmonic_spectrum, spectrumMeta)
         val spectrum = SpectrumView(context).apply {
@@ -469,7 +417,7 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
         )
         addBodySection(bodyContent, spectrumSection, divider = true)
 
-        // 7. Telemetry
+        // 6. Telemetry
         val telemetrySection = LinearLayout(context).apply {
             orientation = VERTICAL
             setPadding(0, dp(context, 18f), 0, dp(context, 6f))
@@ -524,15 +472,67 @@ class ControlSurfaceView(context: Context) : LinearLayout(context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(context, 7f) },
         )
-        telemetrySection.addView(
-            helpText(context, context.getString(R.string.iw_panel_footnote)).apply {
+        addBodySection(bodyContent, telemetrySection, divider = false)
+
+        // 7. Chorus Lyrics (read-only)
+        val chorusMetaView = metaText(context, "—")
+        chorusMeta = chorusMetaView
+        val chorusSection = newSection(context, R.string.iw_section_chorus_lyrics, chorusMetaView)
+        chorusSection.addView(
+            fieldLabel(context, context.getString(R.string.iw_field_chorus_text)).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(context, 6f) }
+            },
+        )
+        val cjkTypeface = resolveCjkTypeface(context)
+        val chorusTextView = TextView(context).apply {
+            typeface = cjkTypeface
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(context.getColor(R.color.iw_ink))
+            letterSpacing = 0.04f
+            setLineSpacing(0f, 1.55f)
+            includeFontPadding = false
+            text = context.getString(R.string.iw_stage_still_collecting)
+            setTextIsSelectable(false)
+        }
+        chorusText = chorusTextView
+        val box = MaxHeightScrollView(context).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = true
+            background = context.getDrawable(R.drawable.iw_input_surface)
+            setPadding(dp(context, 11f), dp(context, 9f), dp(context, 11f), dp(context, 9f))
+            minHeightPx = dp(context, 76f)
+            maxHeightPx = (150f * resources.configuration.fontScale * resources.displayMetrics.density).toInt()
+            addView(
+                chorusTextView,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
+        chorusBox = box
+        chorusSection.addView(
+            chorusBox,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        chorusSection.addView(
+            helpText(context, context.getString(R.string.iw_help_chorus_lyrics)).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { topMargin = dp(context, 8f) }
             },
         )
-        addBodySection(bodyContent, telemetrySection, divider = false)
+        addBodySection(bodyContent, chorusSection, divider = true)
+
+        bodyContent.addView(
+            helpText(context, context.getString(R.string.iw_panel_footnote)),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(context, 8f) },
+        )
 
         updateBeatGlowMeta()
     }

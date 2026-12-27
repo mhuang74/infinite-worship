@@ -68,7 +68,8 @@ class ChorusStripView(context: Context) : HorizontalScrollView(context) {
     private var collecting = false
     private var currentTitle = ""
     private val cjkTypeface: Typeface =
-        Design.resolveCjkTypeface("齊")?.typeface ?: Typeface.create("serif", Typeface.NORMAL)
+        Design.resolveCjkTypeface(context.applicationContext, "齊")?.typeface
+            ?: Typeface.create("serif", Typeface.NORMAL)
     private var touchMode = (resources.configuration.smallestScreenWidthDp <= 1024) ||
         resources.configuration.screenWidthDp <= 1024
 

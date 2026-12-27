@@ -1,5 +1,6 @@
 package org.infiniteworship.android.visual
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executor
@@ -46,7 +47,8 @@ class AndroidCharacterBuilder(
  * for unsupported characters). The cache survives Song switches.
  */
 class CharacterRepository(
-    private val builder: CharacterBuilder = AndroidCharacterBuilder(),
+    context: Context? = null,
+    private val builder: CharacterBuilder = AndroidCharacterBuilder(GlyphRasterizer(context)),
     private val executor: Executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "iw-character-build").apply { isDaemon = true }
     },

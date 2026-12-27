@@ -39,8 +39,9 @@ internal fun dp(context: Context, value: Float): Int =
 internal fun dpf(context: Context, value: Float): Float =
     value * context.resources.displayMetrics.density
 
-internal fun resolveCjkTypeface(): Typeface =
-    Design.resolveCjkTypeface("齊")?.typeface ?: Typeface.create("serif", Typeface.NORMAL)
+internal fun resolveCjkTypeface(context: Context): Typeface =
+    Design.resolveCjkTypeface(context.applicationContext, "齊")?.typeface
+        ?: Typeface.create("serif", Typeface.NORMAL)
 
 internal fun monoText(
     context: Context,

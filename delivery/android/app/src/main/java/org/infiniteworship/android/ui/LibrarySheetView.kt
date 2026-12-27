@@ -252,7 +252,7 @@ class LibrarySheetView(context: Context) : LinearLayout(context) {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(context.getColor(R.color.iw_ink))
             typeface = if (song.title.any { GlyphRasterizer.isCjk(it) }) {
-                resolveCjkTypeface()
+                resolveCjkTypeface(context)
             } else {
                 Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }

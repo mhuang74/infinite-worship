@@ -17,17 +17,50 @@ object Design {
     /** A resolved CJK typeface plus the family name that produced it (for diagnostics). */
     data class ResolvedTypeface(val typeface: Typeface, val family: String)
 
+    private const val BUNDLED_FONT_ASSET = "fonts/ARPLUKaiTW.ttc"
+    private const val BUNDLED_TTC_INDEX = 2
+    private const val BUNDLED_FONT_FAMILY = "bundled:AR PL UKai TW"
+
+    @Volatile
+    private var bundledCjkFace: Typeface? = null
+
+    @Volatile
+    private var bundledCjkFaceLoaded = false
+    private val bundledLock = Any()
+
+    private fun bundledCjkFace(context: Context): Typeface? {
+        bundledCjkFace?.let { return it }
+        synchronized(bundledLock) {
+            bundledCjkFace?.let { return it }
+            if (bundledCjkFaceLoaded) return null
+            bundledCjkFaceLoaded = true
+            val appContext = context.applicationContext ?: context
+            bundledCjkFace = try {
+                Typeface.Builder(appContext.assets, BUNDLED_FONT_ASSET)
+                    .setTtcIndex(BUNDLED_TTC_INDEX)
+                    .build()
+            } catch (e: Exception) {
+                null
+            }
+            return bundledCjkFace
+        }
+    }
+
     /**
-     * Resolve the device's CJK typeface in the spec order: serif, then
-     * sans-serif, verifying the face actually has a glyph for [sample]
-     * (never silently falling back to a Latin-only face). Returns null when no
-     * candidate can render the sample.
+     * Resolve the CJK typeface in the spec order: bundled AR PL UKai TW (TTC
+     * face 2), then system serif, then sans-serif, verifying the face actually
+     * has a glyph for [sample] (never silently falling back to a Latin-only
+     * face). Returns null when no candidate can render the sample.
      */
-    fun resolveCjkTypeface(sample: String = "齊"): ResolvedTypeface? {
+    fun resolveCjkTypeface(context: Context?, sample: String = "齊"): ResolvedTypeface? {
         val paint = Paint()
-        val candidates = listOf("serif", "sans-serif")
-        for (family in candidates) {
-            val face = Typeface.create(family, Typeface.NORMAL)
+        val candidates = ArrayList<Pair<Typeface, String>>(3)
+        if (context != null) {
+            bundledCjkFace(context)?.let { candidates.add(it to BUNDLED_FONT_FAMILY) }
+        }
+        candidates.add(Typeface.create("serif", Typeface.NORMAL) to "serif")
+        candidates.add(Typeface.create("sans-serif", Typeface.NORMAL) to "sans-serif")
+        for ((face, family) in candidates) {
             paint.typeface = face
             if (sample.codePoints().allMatch { cp -> paint.hasGlyph(String(Character.toChars(cp))) }) {
                 return ResolvedTypeface(face, family)
@@ -35,6 +68,7 @@ object Design {
         }
         return null
     }
+
 
     /** System animation scale; 0 means transitions should be collapsed. */
     fun animationsEnabled(context: Context): Boolean {

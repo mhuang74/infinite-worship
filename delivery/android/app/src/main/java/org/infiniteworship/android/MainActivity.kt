@@ -564,7 +564,7 @@ class MainActivity : Activity() {
         stage.setChorus(0, 0)
         chorusStrip.setTrace(null)
         shell.setSpectrum(null)
-        repository = CharacterRepository()
+        repository = CharacterRepository(applicationContext)
         stage.onTelemetry = TelemetryListener { theta, activeK, fps, tracePoints, omega ->
             shell.setTelemetry(theta, activeK, fps, tracePoints, omega, stage.beatMeterLevel())
         }
@@ -580,7 +580,7 @@ class MainActivity : Activity() {
                 val lyrics = parseLyricsOrNull(lyricsText)
                 val trace = ChorusTraceResolver.resolve(song.title, song.sections, lyrics)
                 val cjkSample = song.title.filter { org.infiniteworship.android.visual.GlyphRasterizer.isCjk(it) }.ifEmpty { "齊" }
-                val resolved = Design.resolveCjkTypeface(cjkSample)
+                val resolved = Design.resolveCjkTypeface(applicationContext, cjkSample)
                 val cjkFamily = resolved?.family ?: "unresolved"
                 Log.i(
                     TAG,

@@ -1,5 +1,6 @@
 package org.infiniteworship.android.visual
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,7 +14,7 @@ import org.infiniteworship.android.Design
  * local value; neither the bitmap nor the mask is retained by
  * [FourierCharacter].
  */
-class GlyphRasterizer : AutoCloseable {
+class GlyphRasterizer(private val context: Context? = null) : AutoCloseable {
 
     private var bitmap: Bitmap? = null
     private var canvas: Canvas? = null
@@ -37,7 +38,7 @@ class GlyphRasterizer : AutoCloseable {
      */
     @Synchronized
     fun rasterize(char: Char): BooleanArray? {
-        val resolved = Design.resolveCjkTypeface(char.toString())
+        val resolved = Design.resolveCjkTypeface(context?.applicationContext, char.toString())
         lastResolvedFamily = resolved?.family
         if (resolved == null) return null
 
