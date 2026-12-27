@@ -21,7 +21,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
@@ -274,15 +273,18 @@ class LiveDotView(context: Context) : View(context) {
     private val dotRadius = 2.5f * density
     private val shadowRadius = 9f * density
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private var pulseAnimator: ValueAnimator? = null
+    private var pulseStartNs = 0L
     private var pulsePhase = 0f
     private var playing = false
     private var staticCyan = false
     private var animate = true
+    private var pulseActive = false
+    private var animationsEnabled = true
 
     init {
         setWillNotDraw(false)
         setLayerType(LAYER_TYPE_SOFTWARE, null)
+        animationsEnabled = Design.animationsEnabled(context)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -306,49 +308,62 @@ class LiveDotView(context: Context) : View(context) {
         playing = false
         animate = false
         staticCyan = true
-        cancelPulse()
+        pulseActive = false
         pulsePhase = 0f
         invalidate()
     }
 
+    /**
+     * Advance the pulse from the stage's 30 fps draw gate. No ValueAnimator or
+     * independent Choreographer callback, so steady play cannot exceed 30 fps.
+     */
+    fun onDrawTick(frameTimeNanos: Long) {
+        if (!isPulseActive()) return
+        if (!pulseActive || pulseStartNs == 0L || frameTimeNanos < pulseStartNs) {
+            pulseStartNs = frameTimeNanos
+            pulseActive = true
+        }
+        val period = PULSE_PERIOD_MS * 1_000_000L
+        val elapsed = (frameTimeNanos - pulseStartNs) % period
+        val half = period / 2L
+        val fraction = elapsed.toFloat() / period.toFloat()
+        val raw = if (elapsed < half) fraction * 2f else (1f - fraction) * 2f
+        pulsePhase = (0.5f - 0.5f * kotlin.math.cos(Math.PI.toFloat() * raw.coerceIn(0f, 1f)))
+            .coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    private fun isPulseActive(): Boolean =
+        playing && animate && !staticCyan && isAttachedToWindow && animationsEnabled
+
     private fun updatePulse() {
-        cancelPulse()
-        if (playing && animate && !staticCyan && Design.animationsEnabled(context)) {
-            val animator = ValueAnimator.ofFloat(0f, 1f)
-            animator.duration = 1100L
-            animator.repeatCount = ValueAnimator.INFINITE
-            animator.repeatMode = ValueAnimator.REVERSE
-            animator.interpolator = AccelerateDecelerateInterpolator()
-            animator.addUpdateListener {
-                pulsePhase = it.animatedValue as Float
-                invalidate()
+        animationsEnabled = Design.animationsEnabled(context)
+        if (isPulseActive()) {
+            if (!pulseActive) {
+                pulseStartNs = 0L
+                pulseActive = true
             }
-            pulseAnimator = animator
-            animator.start()
         } else {
+            pulseActive = false
             pulsePhase = 0f
         }
     }
 
-    private fun cancelPulse() {
-        pulseAnimator?.cancel()
-        pulseAnimator = null
-    }
-
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        animationsEnabled = Design.animationsEnabled(context)
         if (playing) updatePulse()
     }
 
     override fun onDetachedFromWindow() {
-        cancelPulse()
+        pulseActive = false
         super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
-        val animated = playing && animate && !staticCyan && Design.animationsEnabled(context)
+        val animated = isPulseActive()
         val scale = if (animated) 0.88f + 0.27f * pulsePhase else 1f
         val alpha = when {
             animated -> 0.55f + 0.45f * pulsePhase
@@ -372,6 +387,11 @@ class LiveDotView(context: Context) : View(context) {
         canvas.scale(scale, scale, cx, cy)
         canvas.drawCircle(cx, cy, dotRadius, dotPaint)
         canvas.restore()
+    }
+
+    companion object {
+        // 1100 ms per direction, matching the former reversing ValueAnimator.
+        private const val PULSE_PERIOD_MS = 2200L
     }
 }
 

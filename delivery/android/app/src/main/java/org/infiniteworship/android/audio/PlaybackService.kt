@@ -439,6 +439,10 @@ class PlaybackService : Service() {
                 newSource?.close()
             } catch (_: Throwable) {
             }
+            val cancelledFile = decodedFile
+            if (cancelledFile != null && cancelledFile != currentPcmFile) {
+                cancelledFile.delete()
+            }
             mainHandler.post {
                 if (destroyed || token != loadToken.get()) return@post
                 onLoadFailure(song, "Decode cancelled", null, cancelled = true)

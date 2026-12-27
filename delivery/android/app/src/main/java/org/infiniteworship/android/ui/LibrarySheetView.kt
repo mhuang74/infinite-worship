@@ -244,6 +244,7 @@ class LibrarySheetView(context: Context) : LinearLayout(context) {
         val selectArea = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(context, 44f)
         }
         val textBlock = LinearLayout(context).apply { orientation = VERTICAL }
         val title = TextView(context).apply {

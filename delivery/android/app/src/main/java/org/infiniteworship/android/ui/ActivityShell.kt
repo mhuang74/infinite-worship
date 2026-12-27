@@ -27,6 +27,7 @@ import org.infiniteworship.android.model.PlaybackStatus
 import org.infiniteworship.android.visual.ChorusStripView
 import org.infiniteworship.android.visual.FourierCharacter
 import org.infiniteworship.android.visual.FourierVisualizerView
+import org.infiniteworship.android.visual.StageDrawTickListener
 import org.infiniteworship.android.visual.VisualSettings
 import java.util.Locale
 import kotlin.math.floor
@@ -84,6 +85,8 @@ class ActivityShell(
     private var catalogEnabled = true
     private var activeSheetCallback: SheetKind? = null
     private var contentRightInsetPx = 0
+    private var transitionSeq = 0L
+    private var activeTransitionSeq = 0L
 
     private var baseHudRightMargin = 0
     private var baseFooterSideMargin = 0
@@ -593,6 +596,7 @@ class ActivityShell(
             ).apply { setMargins(0, 0, px(20f), px(20f)) },
         )
 
+        stage.onDrawTick = StageDrawTickListener { frameTimeNanos -> liveDot.onDrawTick(frameTimeNanos) }
         applyLayout(currentLayout)
     }
 
@@ -680,6 +684,25 @@ class ActivityShell(
         controlSurface.setTelemetry(tracePoints, theta, omega, beatMeter)
     }
 
+    private fun beginTransition(): Long {
+        val token = ++transitionSeq
+        activeTransitionSeq = token
+        stage.setTransitionActive(true)
+        return token
+    }
+
+    private fun endTransition(token: Long) {
+        if (token != activeTransitionSeq) return
+        activeTransitionSeq = 0L
+        stage.setTransitionActive(false)
+    }
+
+    private fun clearTransitions() {
+        transitionSeq += 1
+        activeTransitionSeq = 0L
+        stage.setTransitionActive(false)
+    }
+
     fun openSheet(kind: SheetKind) {
         if (worshipActive) return
         if (kind == SheetKind.CATALOG && !catalogEnabled) return
@@ -689,6 +712,7 @@ class ActivityShell(
             SheetKind.CATALOG -> catalogButton
             SheetKind.SETTINGS -> settingsButton
         }
+        clearTransitions()
         panelHost.animate().cancel()
         panelHost.visibility = View.GONE
         panelOpen = false
@@ -700,6 +724,7 @@ class ActivityShell(
         scrim.alpha = 1f
         val wasVisible = sheetHostFrame.visibility == View.VISIBLE
         sheetHost.open(kind)
+        clearTransitions()
         sheetHostFrame.animate().cancel()
         if (!wasVisible) {
             sheetHostFrame.visibility = View.VISIBLE
@@ -708,10 +733,12 @@ class ActivityShell(
             if (duration <= 0L) {
                 sheetHostFrame.translationX = 0f
             } else {
+                val token = beginTransition()
                 sheetHostFrame.animate()
                     .translationX(0f)
                     .setDuration(duration)
                     .setInterpolator(enterInterpolator)
+                    .withEndAction { endTransition(token) }
                     .start()
             }
         } else {
@@ -731,6 +758,7 @@ class ActivityShell(
         if (!sheetHost.isOpen()) return
         notifySheetClosed()
         val sideMode = !drawerMode
+        clearTransitions()
         sheetHostFrame.animate().cancel()
         val target = sheetHostWidthPx().toFloat()
         val duration = Design.motionDuration(activity, 280L)
@@ -761,17 +789,22 @@ class ActivityShell(
         if (duration <= 0L) {
             finish()
         } else {
+            val token = beginTransition()
             sheetHostFrame.animate()
                 .translationX(target)
                 .setDuration(duration)
                 .setInterpolator(enterInterpolator)
-                .withEndAction { finish() }
+                .withEndAction {
+                    endTransition(token)
+                    finish()
+                }
                 .start()
         }
     }
 
     private fun hideSheetImmediate(restorePanel: Boolean) {
         notifySheetClosed()
+        clearTransitions()
         sheetHostFrame.animate().cancel()
         sheetHost.close()
         sheetHostFrame.visibility = View.GONE
@@ -797,6 +830,7 @@ class ActivityShell(
             showWorshipChrome()
             return
         }
+        clearTransitions()
         sheetHostFrame.animate().cancel()
         sheetHost.close()
         sheetHostFrame.visibility = View.GONE
@@ -842,7 +876,9 @@ class ActivityShell(
         footer.visibility = View.VISIBLE
         captionHost.visibility = View.VISIBLE
         controlSurface.setMode(false)
+        clearTransitions()
         panelHost.animate().cancel()
+        sheetHostFrame.animate().cancel()
         scrim.animate().cancel()
         scrim.visibility = View.GONE
         if (!drawerMode) {
@@ -1005,6 +1041,9 @@ class ActivityShell(
         onSheetOpened = null
         onSheetClosed = null
         handler.removeCallbacksAndMessages(null)
+        stage.onDrawTick = null
+        clearTransitions()
+        liveDot.setPlaying(false, animate = false)
         toastView.animate().cancel()
         panelHost.animate().cancel()
         sheetHostFrame.animate().cancel()
@@ -1036,6 +1075,7 @@ class ActivityShell(
 
     private fun openPanel() {
         if (worshipActive || !drawerMode) return
+        clearTransitions()
         panelHost.animate().cancel()
         scrim.animate().cancel()
         panelOpen = true
@@ -1049,10 +1089,12 @@ class ActivityShell(
         if (duration <= 0L) {
             panelHost.translationX = 0f
         } else {
+            val token = beginTransition()
             panelHost.animate()
                 .translationX(0f)
                 .setDuration(duration)
                 .setInterpolator(enterInterpolator)
+                .withEndAction { endTransition(token) }
                 .start()
         }
         updateControlsState()
@@ -1060,6 +1102,7 @@ class ActivityShell(
 
     private fun closePanel() {
         if (!drawerMode || !panelOpen) return
+        clearTransitions()
         panelHost.animate().cancel()
         panelOpen = false
         val target = panelHostWidthPx().toFloat()
@@ -1068,11 +1111,15 @@ class ActivityShell(
             panelHost.translationX = target
             panelHost.visibility = View.GONE
         } else {
+            val token = beginTransition()
             panelHost.animate()
                 .translationX(target)
                 .setDuration(duration)
                 .setInterpolator(enterInterpolator)
-                .withEndAction { if (!panelOpen) panelHost.visibility = View.GONE }
+                .withEndAction {
+                    endTransition(token)
+                    if (!panelOpen) panelHost.visibility = View.GONE
+                }
                 .start()
         }
         if (!sheetHost.isOpen()) scrim.visibility = View.GONE
@@ -1317,13 +1364,16 @@ class ActivityShell(
 
         // Side vs drawer settle (Worship hides all Studio panel chrome)
         if (worshipActive) {
+            clearTransitions()
             panelHost.animate().cancel()
+            sheetHostFrame.animate().cancel()
             panelHost.visibility = View.GONE
             sheetHostFrame.visibility = View.GONE
             scrim.visibility = View.GONE
             applyContentRightInset(0)
             syncWorshipCaption()
         } else if (!drawerMode) {
+            clearTransitions()
             panelHost.animate().cancel()
             panelOpen = true
             panelHost.translationX = 0f
@@ -1336,6 +1386,7 @@ class ActivityShell(
                 applyContentRightInset(0)
             }
         } else {
+            clearTransitions()
             panelHost.animate().cancel()
             panelHost.translationX = 0f
             panelOpen = false

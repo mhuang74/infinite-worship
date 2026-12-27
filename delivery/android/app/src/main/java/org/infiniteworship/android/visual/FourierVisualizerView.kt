@@ -40,6 +40,11 @@ fun interface CharacterAdvanceListener {
     fun onCharacterAdvance(index: Int)
 }
 
+/** Draw-gate tick callback; invoked only when the stage actually draws. */
+fun interface StageDrawTickListener {
+    fun onDrawTick(frameTimeNanos: Long)
+}
+
 /**
  * Choreographer-driven Fourier epicycle stage matching OpenDesign render()
  * (index.html ~3424-3835): grid/axes, beat radial glow, epicycle circles,
@@ -67,6 +72,7 @@ class FourierVisualizerView @JvmOverloads constructor(
 
     var onTelemetry: TelemetryListener? = null
     var onCharacterAdvance: CharacterAdvanceListener? = null
+    var onDrawTick: StageDrawTickListener? = null
 
     var activeK: Int = FourierCharacter.DEFAULT_K
         private set
@@ -468,6 +474,7 @@ class FourierVisualizerView @JvmOverloads constructor(
             }
             lastDrawNs = frameTimeNanos
             invalidate()
+            onDrawTick?.onDrawTick(frameTimeNanos)
 
             if (frameTimeNanos - lastTelemetryNs >= 100_000_000L || lastTelemetryNs == 0L) {
                 lastTelemetryNs = frameTimeNanos
