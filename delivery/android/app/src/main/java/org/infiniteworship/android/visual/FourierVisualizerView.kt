@@ -98,10 +98,14 @@ class FourierVisualizerView @JvmOverloads constructor(
     private var gridDirty = true
     private var gridMinor = 0f
     private var gridMajor = 0f
-    private var gridMinorXs = FloatArray(0)
-    private var gridMinorYs = FloatArray(0)
-    private var gridMajorXs = FloatArray(0)
-    private var gridMajorYs = FloatArray(0)
+    private var gridMinorXs = FloatArray(GRID_CAPACITY)
+    private var gridMinorYs = FloatArray(GRID_CAPACITY)
+    private var gridMajorXs = FloatArray(GRID_CAPACITY)
+    private var gridMajorYs = FloatArray(GRID_CAPACITY)
+    private var gridMinorXCount = 0
+    private var gridMinorYCount = 0
+    private var gridMajorXCount = 0
+    private var gridMajorYCount = 0
 
     private var tipX = DoubleArray(FourierCharacter.DEFAULT_K + 1)
     private var tipY = DoubleArray(FourierCharacter.DEFAULT_K + 1)
@@ -244,6 +248,7 @@ class FourierVisualizerView @JvmOverloads constructor(
         trace.clear()
         resetPen()
         updateActiveCount()
+        requestFrameIfNeeded()
         invalidate()
     }
 
@@ -258,9 +263,10 @@ class FourierVisualizerView @JvmOverloads constructor(
         if (beatGlow == enabled) return
         beatGlow = enabled
         if (!enabled) {
+            // Let the existing level decay smoothly to zero (design factor 7).
             beatTarget = 0f
-            beatLevel = 0f
         }
+        requestFrameIfNeeded()
         invalidate()
     }
 
@@ -348,7 +354,6 @@ class FourierVisualizerView @JvmOverloads constructor(
         if (!beatGlow || !timeline.playing) return
         beatTarget = max(beatTarget, if (arrivalCount % 4 == 0) 1f else 0.65f)
         requestFrameIfNeeded()
-        invalidate()
     }
 
     /** Remix jump hook: timeline cadence is intentionally independent. */
@@ -559,30 +564,29 @@ class FourierVisualizerView @JvmOverloads constructor(
         scale = (min(viewWidth, viewHeight).toDouble() * FourierCharacter.BASE_SCALE_FRACTION * zoom).toFloat()
         gridMinor = (38f * zoom * density).coerceIn(16f * density, 96f * density)
         gridMajor = gridMinor * 4f
-        gridMinorXs = buildGridLines(viewWidth.toFloat(), centerX, gridMinor)
-        gridMinorYs = buildGridLines(viewHeight.toFloat(), centerY, gridMinor)
-        gridMajorXs = buildGridLines(viewWidth.toFloat(), centerX, gridMajor)
-        gridMajorYs = buildGridLines(viewHeight.toFloat(), centerY, gridMajor)
+        gridMinorXCount = fillGridLines(gridMinorXs, viewWidth.toFloat(), centerX, gridMinor)
+        gridMinorYCount = fillGridLines(gridMinorYs, viewHeight.toFloat(), centerY, gridMinor)
+        gridMajorXCount = fillGridLines(gridMajorXs, viewWidth.toFloat(), centerX, gridMajor)
+        gridMajorYCount = fillGridLines(gridMajorYs, viewHeight.toFloat(), centerY, gridMajor)
         gridDirty = false
     }
 
-    private fun buildGridLines(extent: Float, origin: Float, spacing: Float): FloatArray {
-        if (spacing <= 0f) return FloatArray(0)
-        var start = ((origin % spacing) + spacing) % spacing
-        val count = (((extent - start) / spacing).toInt() + 2).coerceAtLeast(0)
-        val out = FloatArray(count)
+    /** Fill a preallocated grid line buffer in place; never allocates. */
+    private fun fillGridLines(out: FloatArray, extent: Float, origin: Float, spacing: Float): Int {
+        if (spacing <= 0f) return 0
+        val start = ((origin % spacing) + spacing) % spacing
         var n = 0
         var v = start
-        while (v < extent && n < count) {
+        while (v < extent && n < out.size) {
             out[n] = v
             n += 1
             v += spacing
         }
-        return if (n == count) out else out.copyOf(n)
+        return n
     }
 
     private fun ensureGrid() {
-        if (gridDirty || gridMinorXs.isEmpty() && viewWidth > 0) rebuildGrid()
+        if (gridDirty || (gridMinorXCount == 0 && viewWidth > 0)) rebuildGrid()
     }
 
     // ---------------------------------------------------------------------
@@ -605,7 +609,7 @@ class FourierVisualizerView @JvmOverloads constructor(
         drawGrid(canvas, w, h)
 
         val beat = beatLevel
-        if (beat > 0.01f && beatGlow) {
+        if (beat > 0.01f) {
             glowPaint.shader = beatGradient
             glowPaint.alpha = ((0.045f * beat) * 255f + 0.5f).toInt().coerceIn(0, 255)
             canvas.drawRect(0f, 0f, w, h, glowPaint)
@@ -640,11 +644,13 @@ class FourierVisualizerView @JvmOverloads constructor(
         gridPath.rewind()
 
         gridPaint.color = Color.argb(18, 96, 166, 190)
-        for (x in gridMinorXs) {
+        for (i in 0 until gridMinorXCount) {
+            val x = gridMinorXs[i]
             gridPath.moveTo(x, 0f)
             gridPath.lineTo(x, h)
         }
-        for (y in gridMinorYs) {
+        for (i in 0 until gridMinorYCount) {
+            val y = gridMinorYs[i]
             gridPath.moveTo(0f, y)
             gridPath.lineTo(w, y)
         }
@@ -652,11 +658,13 @@ class FourierVisualizerView @JvmOverloads constructor(
 
         gridPath.rewind()
         gridPaint.color = Color.argb(33, 96, 166, 190)
-        for (x in gridMajorXs) {
+        for (i in 0 until gridMajorXCount) {
+            val x = gridMajorXs[i]
             gridPath.moveTo(x, 0f)
             gridPath.lineTo(x, h)
         }
-        for (y in gridMajorYs) {
+        for (i in 0 until gridMajorYCount) {
+            val y = gridMajorYs[i]
             gridPath.moveTo(0f, y)
             gridPath.lineTo(w, y)
         }
@@ -1067,5 +1075,6 @@ class FourierVisualizerView @JvmOverloads constructor(
 
     companion object {
         private const val SCROLL_GESTURE_MS = 160L
+        private const val GRID_CAPACITY = 256
     }
 }
