@@ -19,8 +19,6 @@ import java.io.File
  */
 object SeedSongParser {
 
-    const val SEED_CONTENT_HASH = "3e495368abcf8207f55272b96b26a66a3e22359b3e4f2a9621248fd40dc46364"
-    const val SEED_SONG_ID = "imp_$SEED_CONTENT_HASH"
     const val SEED_DIR_NAME = "seed"
 
     /** Parse `song.json` from [seedDir] and expose the canonical seed Song. */
@@ -34,7 +32,7 @@ object SeedSongParser {
         val lyricsFile = obj["lyrics_file"].asNullableString("lyrics_file")
 
         return Song(
-            songId = obj["song_id"].asNullableString("song_id") ?: SEED_SONG_ID,
+            songId = obj["song_id"].asString("song_id"),
             title = obj["title"].asString("title"),
             duration = obj["duration"].asNullableFiniteDouble("duration"),
             status = SongStatus.READY,

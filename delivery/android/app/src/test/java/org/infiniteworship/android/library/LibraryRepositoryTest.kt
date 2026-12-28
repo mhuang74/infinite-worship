@@ -115,25 +115,29 @@ class LibraryRepositoryTest {
         }
     }
 
-    private fun seedSong(): Song {
+    private fun seedSong(
+        songId: String = SEED_SONG_ID,
+        title: String = "安靜",
+        contentHash: String = SEED_CONTENT_HASH,
+    ): Song {
         val dir = File(temp.root, "seed")
         dir.mkdirs()
         val audio = File(dir, "audio.mp3").apply { writeBytes("seed-audio".toByteArray()) }
         val analysis = File(dir, "analysis.json").apply { writeText("""{"segments":[]}""") }
         val lyrics = File(dir, "lyrics.lrc").apply { writeText("[00:01.00]one\n[00:02.00]two\n") }
         return Song(
-            songId = "imp_wrong_seed_id",
-            title = "齊來讚美",
-            duration = 216.23582,
+            songId = songId,
+            title = title,
+            duration = 287.27728,
             status = SongStatus.PENDING,
             audioUrl = audio.absolutePath,
             analysisUrl = analysis.absolutePath,
             lyricsUrl = lyrics.absolutePath,
             failureReason = null,
             source = "sow",
-            sowRecordingId = SeedSongParser.SEED_CONTENT_HASH,
+            sowRecordingId = contentHash,
             sections = listOf(SongSection("chorus", 10.0, 20.0)),
-            createdAt = "2026-12-24T02:17:50.577Z",
+            createdAt = "2026-12-27T11:03:05.697Z",
             seedLocal = false,
             composer = "游智婷",
         )
@@ -201,7 +205,7 @@ class LibraryRepositoryTest {
         assertFalse(initial.refreshing)
         assertNull(initial.error)
         val seed = initial.songs.single()
-        assertEquals(SeedSongParser.SEED_SONG_ID, seed.songId)
+        assertEquals(SEED_SONG_ID, seed.songId)
         assertEquals(SongStatus.READY, seed.status)
         assertTrue(seed.seedLocal)
         assertEquals("游智婷", seed.composer)
@@ -211,7 +215,7 @@ class LibraryRepositoryTest {
         val failed = repo.currentSnapshot()
         assertEquals("Offline", failed.error)
         assertFalse(failed.refreshing)
-        assertEquals(listOf(SeedSongParser.SEED_SONG_ID), failed.songs.map { it.songId })
+        assertEquals(listOf(SEED_SONG_ID), failed.songs.map { it.songId })
         assertEquals(1, api.fetchCalls)
         repo.close()
     }
@@ -219,7 +223,7 @@ class LibraryRepositoryTest {
     @Test
     fun refreshMergesSeedFirstLocalizesMetadataAndPersistsCache() {
         val api = FakeApi()
-        val serverSeed = SeedSongParser.SEED_SONG_ID
+        val serverSeed = SEED_SONG_ID
         api.songs = listOf(
             serverSong(
                 songId = serverSeed,
@@ -297,7 +301,7 @@ class LibraryRepositoryTest {
         assertEquals(2, snapshots.size)
         val initialized = snapshots.last()
         assertTrue(initialized.initialized)
-        assertEquals(listOf(SeedSongParser.SEED_SONG_ID), initialized.songs.map { it.songId })
+        assertEquals(listOf(SEED_SONG_ID), initialized.songs.map { it.songId })
         @Suppress("UNCHECKED_CAST")
         val mutable = initialized.songs as MutableList<Song>
         assertThrows(UnsupportedOperationException::class.java) {
@@ -371,7 +375,7 @@ class LibraryRepositoryTest {
         assertEquals(1, api.maxActiveCalls)
         assertEquals(listOf("fetch-start", "fetch-end", "delete-start", "delete-end"), events)
         assertTrue(removeResult!!.isSuccess)
-        assertEquals(listOf(SeedSongParser.SEED_SONG_ID), repo.currentSnapshot().songs.map { it.songId })
+        assertEquals(listOf(SEED_SONG_ID), repo.currentSnapshot().songs.map { it.songId })
         repo.close()
     }
 
@@ -404,7 +408,7 @@ class LibraryRepositoryTest {
     @Test
     fun removingServerSideSeedCallsDeleteAndKeepsSeedCacheFolder() {
         val api = FakeApi().apply {
-            songs = listOf(serverSong(songId = SeedSongParser.SEED_SONG_ID, title = "Server Seed"))
+            songs = listOf(serverSong(songId = SEED_SONG_ID, title = "Server Seed"))
         }
         val store = MemorySeedRemovedStore()
         val repo = repository(api, store)
@@ -412,13 +416,13 @@ class LibraryRepositoryTest {
         repo.refreshLibrary()
         val seedRow = repo.currentSnapshot().songs.single()
         assertTrue(seedRow.seedLocal)
-        val seedCacheFolder = songDir(SeedSongParser.SEED_SONG_ID).apply { mkdirs() }
+        val seedCacheFolder = songDir(SEED_SONG_ID).apply { mkdirs() }
         val keepFile = File(seedCacheFolder, "keep.bin").apply { writeText("keep") }
 
         var result: Result<Unit>? = null
         repo.removeSong(seedRow) { result = it }
         assertTrue(result!!.isSuccess)
-        assertEquals(listOf(SeedSongParser.SEED_SONG_ID), api.deletedIds)
+        assertEquals(listOf(SEED_SONG_ID), api.deletedIds)
         assertTrue(store.removedValue)
         assertTrue(repo.currentSnapshot().songs.isEmpty())
         assertTrue(File(seedDir(), "audio.mp3").isFile)
@@ -449,7 +453,7 @@ class LibraryRepositoryTest {
         assertFalse(dirOne.exists())
         assertTrue(File(seedDir(), "audio.mp3").isFile)
         assertEquals(
-            listOf(SeedSongParser.SEED_SONG_ID, "imp_two"),
+            listOf(SEED_SONG_ID, "imp_two"),
             repo.currentSnapshot().songs.map { it.songId },
         )
 
@@ -459,7 +463,7 @@ class LibraryRepositoryTest {
         assertTrue(result!!.isSuccess)
         assertEquals(listOf("imp_one", "imp_two"), api.deletedIds)
         assertFalse(dirTwo.exists())
-        assertEquals(listOf(SeedSongParser.SEED_SONG_ID), repo.currentSnapshot().songs.map { it.songId })
+        assertEquals(listOf(SEED_SONG_ID), repo.currentSnapshot().songs.map { it.songId })
         assertEquals(
             emptyList<String>(),
             SongParser.parseSongList(File(temp.root, LibraryRepository.LIBRARY_CACHE_FILE).readText())
@@ -485,7 +489,7 @@ class LibraryRepositoryTest {
         assertEquals("Delete denied", result!!.exceptionOrNull()!!.message)
         assertEquals(listOf("imp_server"), api.deletedIds)
         assertEquals(
-            listOf(SeedSongParser.SEED_SONG_ID, "imp_server"),
+            listOf(SEED_SONG_ID, "imp_server"),
             repo.currentSnapshot().songs.map { it.songId },
         )
         assertTrue(dir.isDirectory)
@@ -669,7 +673,7 @@ class LibraryRepositoryTest {
         assertTrue(api.downloadedUrls.isEmpty())
 
         val remoteSeedRow = serverSong(
-            songId = SeedSongParser.SEED_SONG_ID,
+            songId = SEED_SONG_ID,
             audioUrl = "https://cdn.example/remote-audio",
             analysisUrl = "https://cdn.example/remote-analysis",
             lyricsUrl = "https://cdn.example/remote-lyrics",
@@ -740,7 +744,7 @@ class LibraryRepositoryTest {
         assertTrue(snapshots.size > before)
         val snapshot = snapshots.last()
         assertEquals(
-            listOf(SeedSongParser.SEED_SONG_ID, "imp_a", "imp_b"),
+            listOf(SEED_SONG_ID, "imp_a", "imp_b"),
             snapshot.songs.map { it.songId },
         )
         assertFalse(snapshot.refreshing)
@@ -763,9 +767,50 @@ class LibraryRepositoryTest {
         val recovered = repo.currentSnapshot()
         assertNull(recovered.error)
         assertEquals(
-            listOf(SeedSongParser.SEED_SONG_ID, "imp_c"),
+            listOf(SEED_SONG_ID, "imp_c"),
             recovered.songs.map { it.songId },
         )
         repo.close()
+    }
+
+    @Test
+    fun existingInstalledSeedKeepsItsOldIdentityAndLocalAssets() {
+        val api = FakeApi().apply {
+            songs = listOf(serverSong(songId = OLD_SEED_SONG_ID, title = "Server Old Seed"))
+            downloadErrorFor = { throw AssertionError("network used") }
+        }
+        val store = MemorySeedRemovedStore()
+        val repo = repository(
+            api,
+            store,
+            seedLoader = { seedSong(OLD_SEED_SONG_ID, "齊來讚美", OLD_SEED_CONTENT_HASH) },
+        )
+        repo.initialize()
+        val initial = repo.currentSnapshot().songs.single()
+        assertEquals(OLD_SEED_SONG_ID, initial.songId)
+        assertEquals("齊來讚美", initial.title)
+        assertFalse(initial.songId == SEED_SONG_ID)
+
+        repo.refreshLibrary()
+        val merged = repo.currentSnapshot().songs.single()
+        assertEquals(OLD_SEED_SONG_ID, merged.songId)
+        assertTrue(merged.seedLocal)
+        assertEquals(File(seedDir(), "audio.mp3").absolutePath, merged.audioUrl)
+        assertEquals(File(seedDir(), "analysis.json").absolutePath, merged.analysisUrl)
+        assertTrue(api.downloadedUrls.isEmpty())
+
+        repo.removeSong(merged)
+        assertEquals(listOf(OLD_SEED_SONG_ID), api.deletedIds)
+        assertTrue(store.removedValue)
+        assertTrue(repo.currentSnapshot().songs.isEmpty())
+        assertTrue(File(seedDir(), "audio.mp3").isFile)
+        repo.close()
+    }
+
+    private companion object {
+        const val SEED_CONTENT_HASH = "1862ddfb0e81ef72ee2086d74e0c6a45cba6f34a0248b15000a48c7b0cbd1b18"
+        const val SEED_SONG_ID = "imp_$SEED_CONTENT_HASH"
+        const val OLD_SEED_CONTENT_HASH = "3e495368abcf8207f55272b96b26a66a3e22359b3e4f2a9621248fd40dc46364"
+        const val OLD_SEED_SONG_ID = "imp_$OLD_SEED_CONTENT_HASH"
     }
 }

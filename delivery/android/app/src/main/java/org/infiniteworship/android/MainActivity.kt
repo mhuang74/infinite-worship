@@ -927,12 +927,13 @@ class MainActivity : Activity() {
                     null
                 }
                 val seedRemoved = isSeedRemovedPersisted()
+                val cached = seedSong
+                val seedId = cached?.songId
                 val seedAllowed = !seedRemoved &&
                     (snapshot == null || !snapshot.initialized ||
-                        snapshot.songs.any {
-                            it.songId == SeedSongParser.SEED_SONG_ID && it.status == SongStatus.READY
-                        })
-                val cached = seedSong
+                        (seedId != null && snapshot.songs.any {
+                            it.songId == seedId && it.status == SongStatus.READY
+                        }))
                 if (seedAllowed && cached != null) {
                     requestNotificationPermissionIfNeeded()
                     local.loadSong(cached, autoplay = true)
@@ -1635,13 +1636,14 @@ class MainActivity : Activity() {
             } else {
                 null
             }
-            val seedVisible = seedSong != null &&
+            val cachedSeed = seedSong
+            val seedVisible = cachedSeed != null &&
                 !isSeedRemovedPersisted() &&
-                song.songId != SeedSongParser.SEED_SONG_ID &&
+                song.songId != cachedSeed.songId &&
                 snapshot?.songs?.any {
-                    it.songId == SeedSongParser.SEED_SONG_ID && it.status == SongStatus.READY
+                    it.songId == cachedSeed.songId && it.status == SongStatus.READY
                 } == true
-            val fallback = if (seedVisible) seedSong else null
+            val fallback = if (seedVisible) cachedSeed else null
             switchSong(fallback, readLocalLyricsText(fallback))
         }
         librarySheet.setRemoving(song.songId)

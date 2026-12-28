@@ -311,7 +311,6 @@ class LibraryRepository(
         try {
             loaded = seedLoader()?.let { seed ->
                 seed.copy(
-                    songId = SeedSongParser.SEED_SONG_ID,
                     status = SongStatus.READY,
                     seedLocal = true,
                 )
@@ -417,9 +416,10 @@ class LibraryRepository(
 
     /** Seed first (localized), then server rows in API order, deduplicating the seed id. */
     private fun mergeLibrary(seed: Song?, seedRemoved: Boolean, server: List<Song>): List<Song> {
+        val seedId = seed?.songId
         val localized = ArrayList<Song>(server.size)
         for (row in server) {
-            if (seed != null && row.songId == SeedSongParser.SEED_SONG_ID) {
+            if (seedId != null && row.songId == seedId) {
                 localized.add(
                     row.copy(
                         audioUrl = seed.audioUrl,
@@ -434,11 +434,11 @@ class LibraryRepository(
             }
         }
         if (seed == null || seedRemoved) return localized
-        val localizedSeed = localized.firstOrNull { it.songId == SeedSongParser.SEED_SONG_ID } ?: seed
+        val localizedSeed = localized.firstOrNull { it.songId == seedId } ?: seed
         val result = ArrayList<Song>(localized.size + 1)
         result.add(localizedSeed)
         for (row in localized) {
-            if (row.songId != SeedSongParser.SEED_SONG_ID) result.add(row)
+            if (row.songId != seedId) result.add(row)
         }
         return result
     }
@@ -454,7 +454,8 @@ class LibraryRepository(
                 is DeleteResult.Removed, is DeleteResult.NotInLibrary -> Unit
             }
         }
-        val usesSeedAssets = song.seedLocal || song.songId == SeedSongParser.SEED_SONG_ID
+        val seedId = seedSong?.songId
+        val usesSeedAssets = song.seedLocal || (seedId != null && song.songId == seedId)
         if (usesSeedAssets) {
             seedRemovedStore.setRemoved(true)
             synchronized(lock) { seedRemoved = true }
@@ -503,7 +504,7 @@ class LibraryRepository(
             val lyrics = song.lyricsUrl?.let(::File)?.takeIf { it.isFile }
             return song.copy(lyricsUrl = lyrics?.absolutePath, seedLocal = true)
         }
-        if (song.songId == SeedSongParser.SEED_SONG_ID && seed != null) {
+        if (seed != null && song.songId == seed.songId) {
             val audio = seed.audioUrl?.let(::File)
             val analysis = seed.analysisUrl?.let(::File)
             if (audio != null && analysis != null && audio.isFile && analysis.isFile) {

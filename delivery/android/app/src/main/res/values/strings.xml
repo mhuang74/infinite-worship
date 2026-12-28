@@ -128,7 +128,7 @@
     <string name="iw_trace_source_worship">WORSHIP FALLBACK · %1$d</string>
 
     <!-- Seed Song fallback / stage content -->
-    <string name="iw_seed_title">齊來讚美</string>
+    <string name="iw_seed_title">安靜</string>
 
     <!-- Activity shell additions (issue #93) -->
     <string name="iw_sheet_placeholder_library">Library songs will appear here.</string>

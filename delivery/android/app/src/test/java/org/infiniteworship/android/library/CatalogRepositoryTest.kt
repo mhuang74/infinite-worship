@@ -115,18 +115,18 @@ class CatalogRepositoryTest {
         val analysis = File(dir, "analysis.json").apply { writeText("""{"segments":[]}""") }
         val lyrics = File(dir, "lyrics.lrc").apply { writeText("[00:01.00]one\n[00:02.00]two\n") }
         return Song(
-            songId = "imp_wrong_seed_id",
-            title = "齊來讚美",
-            duration = 216.2,
+            songId = SEED_SONG_ID,
+            title = "安靜",
+            duration = 287.27728,
             status = SongStatus.PENDING,
             audioUrl = audio.absolutePath,
             analysisUrl = analysis.absolutePath,
             lyricsUrl = lyrics.absolutePath,
             failureReason = null,
             source = "sow",
-            sowRecordingId = SeedSongParser.SEED_CONTENT_HASH,
-            sections = listOf(SongSection("chorus", 10.0, 20.0)),
-            createdAt = "2026-12-24T02:17:50.577Z",
+            sowRecordingId = SEED_CONTENT_HASH,
+            sections = listOf(SongSection("verse", 30.32, 61.83)),
+            createdAt = "2026-12-27T11:03:05.697Z",
             seedLocal = false,
             composer = "游智婷",
         )
@@ -334,14 +334,14 @@ class CatalogRepositoryTest {
 
     @Test
     fun membershipMapsSeedAndServerLibraryStates() {
-        val seedHash = SeedSongParser.SEED_CONTENT_HASH
+        val seedHash = SEED_CONTENT_HASH
         val readyHash = hashOf('a')
         val pendingHash = hashOf('b')
         val processingHash = hashOf('c')
         val failedHash = hashOf('d')
         val missingHash = hashOf('e')
         val catalogSongs = listOf(
-            catalogSong(seedHash, title = "齊來讚美"),
+            catalogSong(seedHash, title = "安靜"),
             catalogSong(readyHash),
             catalogSong(pendingHash),
             catalogSong(processingHash),
@@ -366,7 +366,7 @@ class CatalogRepositoryTest {
         assertEquals(6, rows.size)
         assertEquals(CatalogRowState.READY, rows.getValue(seedHash).state)
         assertTrue(rows.getValue(seedHash).librarySong!!.seedLocal)
-        assertEquals(SeedSongParser.SEED_SONG_ID, rows.getValue(seedHash).songId)
+        assertEquals(SEED_SONG_ID, rows.getValue(seedHash).songId)
         assertEquals(CatalogRowState.READY, rows.getValue(readyHash).state)
         assertNotNull(rows.getValue(readyHash).librarySong)
         assertEquals(CatalogRowState.ANALYZING, rows.getValue(pendingHash).state)
@@ -739,11 +739,11 @@ class CatalogRepositoryTest {
 
     @Test
     fun seedRemovalAllowsReimportAndLocalizesSeedRow() {
-        val seedHash = SeedSongParser.SEED_CONTENT_HASH
-        val seedCatalogSong = catalogSong(seedHash, title = "齊來讚美")
+        val seedHash = SEED_CONTENT_HASH
+        val seedCatalogSong = catalogSong(seedHash, title = "安靜")
         val api = FakeApi().apply {
             catalogResponse = CatalogResponse(true, listOf(seedCatalogSong))
-            importResponse = ImportResponse(SeedSongParser.SEED_SONG_ID, SongStatus.READY)
+            importResponse = ImportResponse(SEED_SONG_ID, SongStatus.READY)
         }
         val lib = library(api)
         val scheduler = FakeScheduler()
@@ -752,13 +752,13 @@ class CatalogRepositoryTest {
         assertEquals(CatalogRowState.READY, repo.currentSnapshot().rows.single().state)
         assertTrue(repo.currentSnapshot().rows.single().librarySong!!.seedLocal)
 
-        val seedRow = lib.currentSnapshot().songs.single { it.songId == SeedSongParser.SEED_SONG_ID }
+        val seedRow = lib.currentSnapshot().songs.single { it.songId == SEED_SONG_ID }
         lib.removeSong(seedRow)
         assertEquals(CatalogRowState.NOT_IMPORTED, repo.currentSnapshot().rows.single().state)
 
         api.songs = listOf(
             serverSong(
-                SeedSongParser.SEED_SONG_ID,
+                SEED_SONG_ID,
                 SongStatus.READY,
                 title = "Server Seed",
             ),
@@ -780,5 +780,7 @@ class CatalogRepositoryTest {
     private companion object {
         const val POLL_INTERVAL_MS = 3_000L
         const val ImportPrefix = "imp_"
+        const val SEED_CONTENT_HASH = "1862ddfb0e81ef72ee2086d74e0c6a45cba6f34a0248b15000a48c7b0cbd1b18"
+        const val SEED_SONG_ID = "imp_$SEED_CONTENT_HASH"
     }
 }

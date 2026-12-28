@@ -16,7 +16,9 @@ import java.io.IOException
  *   temp directory into place so a partial copy (process death mid-copy) is
  *   never exposed as `filesDir/seed/`.
  * - A complete `filesDir/seed/` always contains `song.json`; later launches
- *   reuse the existing copies and never overwrite them.
+ *   reuse the existing copies and never overwrite them. Preserving the
+ *   first-installed seed across app updates is intentional: only fresh
+ *   installs receive the currently bundled Song.
  * - `filesDir/seed/` is never deleted by the app (the seed Song can be removed
  *   from the Library but its assets stay for a later catalog re-import).
  */
