@@ -115,6 +115,14 @@ _Avoid_: segment
 The accumulated disfavor of a beat as an automatic jump landing, halving its selection weight for each automatic jump that landed on it in the current playback session (1/128 after seven landings). Manual jumps do not add to it; stop or restart clears it, while pause, seek, and the song-end crossfade preserve it.
 _Avoid_: landing penalty, repeat counter (conflates with Stretch Repeat Cap)
 
+**Kiosk Mode**:
+The kiosked Android playback view for placing a tablet in a public place so the rendered characters can be viewed without leaving the app. It exits only after the Kiosk PIN or the build-time admin recovery code, and it is locked with Android screen pinning. Active Kiosk Mode persists across process death and relaunch. The web Zen Mode is not kiosked.
+_Avoid_: fullscreen mode, presentation mode, Worship Mode
+
+**Kiosk PIN**:
+The 4–6 digit numeric exit credential for Kiosk Mode, stored only as a salted PBKDF2 hash. Cleared by the admin recovery code; changeable from Settings after verifying the current PIN.
+_Avoid_: password, unlock code, Worship PIN
+
 **Hot Loop**:
 Audible playback whose rolling Playback Window — the last `escapeHotLoopAfterMinutes` of audible time (1–10 minutes, default 3) — has reached the configured duration with at least half of that time in a contiguous span of source beats covering fewer than 25% of the Song's beats. While hot, automatic jump attempts on normal and Jump-Back Zone beats consume no random draw and do not jump; manual jumps remain unrestricted. Pause preserves the accumulated audible window and adds no slices for the paused gap; stop, seek, restart, a manual jump, or the start of the song-end crossfade clears it. Automatic jumps do not clear it.
 _Avoid_: trapped loop, repetition detector

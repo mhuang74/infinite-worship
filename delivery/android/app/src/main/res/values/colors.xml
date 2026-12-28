@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OpenDesign Fourier Epicycle visual tokens, frozen from
+  /home/mhuang/tmp/fourier-epicycles/index.html (:root, lines 12-37).
+  Define them here once; every Android surface consumes these resources.
+  Alpha-quantized rgba() values use #AARRGGBB (round(alpha * 255)).
+-->
+<resources>
+    <!-- Core palette -->
+    <color name="iw_background">#05070B</color>
+    <color name="iw_background_deep">#030509</color>
+    <color name="iw_panel">#090E16</color>
+    <color name="iw_panel_raised">#0C131D</color>
+    <color name="iw_ink">#E4F0F6</color>
+    <color name="iw_ink_dim">#B4C7D3</color>
+    <color name="iw_muted">#7F97A6</color>
+    <color name="iw_muted_2">#718896</color>
+    <color name="iw_line">#2976B3C9</color><!-- rgba(118, 179, 201, 0.16) -->
+    <color name="iw_line_strong">#5276B3C9</color><!-- rgba(118, 179, 201, 0.32) -->
+    <color name="iw_cyan">#45E6FF</color>
+    <color name="iw_cyan_soft">#9AF5FF</color>
+    <color name="iw_cyan_deep">#0F7D92</color>
+    <color name="iw_amber">#FFB84D</color>
+    <color name="iw_amber_soft">#FFD79A</color>
+    <color name="iw_danger">#FF8B8B</color>
+
+    <!-- Derived surface/state colors sampled from the same stylesheet -->
+    <color name="iw_primary_ink">#031017</color><!-- text on cyan primary buttons -->
+    <color name="iw_input_bg">#060A10</color>
+    <color name="iw_spectrum_bg">#05090F</color>
+    <color name="iw_strip_bg">#B805080D</color><!-- rgba(5, 8, 13, 0.72) -->
+    <color name="iw_hud_bg">#EB05070B</color><!-- rgba(5, 7, 11, 0.92) -->
+    <color name="iw_panel_header_bg">#F5090E16</color><!-- rgba(9, 14, 22, 0.96) -->
+    <color name="iw_ghost_bg">#73090E16</color><!-- rgba(9, 14, 22, 0.45) -->
+    <color name="iw_chip_bg">#B3060A10</color><!-- rgba(6, 10, 16, 0.70) -->
+    <color name="iw_telemetry_bg">#94060A10</color><!-- rgba(6, 10, 16, 0.58) -->
+    <color name="iw_beat_meter_track">#2476B3C9</color><!-- rgba(118, 179, 201, 0.14) -->
+    <color name="iw_switch_bg">#CC060A10</color><!-- rgba(6, 10, 16, 0.80) -->
+    <color name="iw_switch_off_knob">#7F97A6</color>
+    <color name="iw_chorus_active_bg">#2945E6FF</color><!-- rgba(69, 230, 255, 0.16) -->
+    <color name="iw_chorus_active_ink">#F2FDFF</color>
+    <color name="iw_chorus_hover_bg">#0845E6FF</color><!-- rgba(69, 230, 255, 0.03) -->
+    <color name="iw_primary_hover_bg">#9AF5FF</color>
+    <color name="iw_scrim">#9E020407</color><!-- rgba(2, 4, 7, 0.62) -->
+    <color name="iw_shadow_panel">#47000000</color><!-- rgba(0, 0, 0, 0.28) -->
+    <color name="iw_shadow_drawer">#80000000</color><!-- rgba(0, 0, 0, 0.50) -->
+    <color name="iw_worship_brand">#B8FFB84D</color><!-- rgba(255, 184, 77, 0.72) -->
+    <color name="iw_worship_exit_bg">#9405070B</color><!-- rgba(5, 7, 11, 0.58) -->
+    <color name="iw_worship_ink">#EAFFFF</color>
+    <color name="iw_cyan_glow">#CC45E6FF</color><!-- rgba(69, 230, 255, 0.80) -->
+    <color name="iw_amber_glow">#A6FFB84D</color><!-- rgba(255, 184, 77, 0.65) -->
+    <color name="iw_disabled_alpha">#73000000</color><!-- 45% disabled opacity overlay -->
+    <color name="iw_transparent">#00000000</color>
+</resources>

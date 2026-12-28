@@ -19,3 +19,6 @@ __pycache__/
 REFERENCE/
 .vercel
 .env*
+
+# Bundled Android seed Song audio (committed despite the global audio rule)
+!delivery/android/app/src/main/assets/seed/audio.mp3

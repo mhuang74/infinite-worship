@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/iw_panel_header_bg" />
+        </shape>
+    </item>
+    <item android:gravity="bottom" android:height="@dimen/iw_border">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/iw_line" />
+        </shape>
+    </item>
+</layer-list>

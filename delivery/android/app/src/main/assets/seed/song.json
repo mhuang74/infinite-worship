@@ -1,0 +1,50 @@
+{
+  "song_id": "imp_1862ddfb0e81ef72ee2086d74e0c6a45cba6f34a0248b15000a48c7b0cbd1b18",
+  "title": "安靜",
+  "composer": "游智婷",
+  "lyricist": "鄭懋柔",
+  "album_name": "新的事將要成就",
+  "musical_key": "D",
+  "content_hash": "1862ddfb0e81ef72ee2086d74e0c6a45cba6f34a0248b15000a48c7b0cbd1b18",
+  "duration": 287.27728,
+  "status": "ready",
+  "audio_file": "audio.mp3",
+  "analysis_file": "analysis.json",
+  "lyrics_file": "lyrics.lrc",
+  "failure_reason": null,
+  "source": "sow",
+  "sow_recording_id": "1862ddfb0e81ef72ee2086d74e0c6a45cba6f34a0248b15000a48c7b0cbd1b18",
+  "sections": [
+    {
+      "label": "verse",
+      "start": 30.32,
+      "end": 61.83
+    },
+    {
+      "label": "verse",
+      "start": 61.83,
+      "end": 123.71
+    },
+    {
+      "label": "chorus",
+      "start": 123.71,
+      "end": 153.67
+    },
+    {
+      "label": "chorus",
+      "start": 153.67,
+      "end": 185.64
+    },
+    {
+      "label": "chorus",
+      "start": 185.64,
+      "end": 215.62
+    },
+    {
+      "label": "chorus",
+      "start": 215.62,
+      "end": 247.57
+    }
+  ],
+  "created_at": "2026-12-27T11:03:05.697Z"
+}

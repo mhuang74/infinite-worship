@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/iw_panel_raised" />
+    <stroke android:width="@dimen/iw_border" android:color="@color/iw_line_strong" />
+    <corners android:radius="@dimen/iw_radius" />
+</shape>

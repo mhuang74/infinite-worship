@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Stage root (issue #90 / #93): the full-screen Fourier stage and the complete
+  OpenDesign Activity shell (HUD, footer/caption, Control Surface, sheets,
+  scrim, and toast) are built programmatically by MainActivity/ActivityShell.
+-->
+<org.infiniteworship.android.ui.ShortcutRootLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/iw_background"
+    android:fitsSystemWindows="false" />

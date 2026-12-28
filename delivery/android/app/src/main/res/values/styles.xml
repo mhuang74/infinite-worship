@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Platform-only dark shell; no AndroidX/AppCompat dependencies. -->
+    <style name="Theme.InfiniteWorship" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/iw_background</item>
+        <item name="android:colorBackground">@color/iw_background</item>
+        <item name="android:statusBarColor">@color/iw_background</item>
+        <item name="android:navigationBarColor">@color/iw_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentTransitions">false</item>
+    </style>
+
+    <!-- Frozen OpenDesign component styles (shared by every later ticket). -->
+    <!-- Style-name hierarchy roots (Android resolves dotted names through their parents). -->
+    <style name="IW" />
+    <style name="IW.Text" />
+    <style name="IW.Field" />
+    <style name="IW.Section" />
+
+    <style name="IW.Text.Mono">
+        <item name="android:fontFamily">monospace</item>
+    </style>
+    <style name="IW.Text.Sans">
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+    <style name="IW.Button">
+        <item name="android:background">@drawable/iw_btn_ghost</item>
+        <item name="android:textColor">@color/iw_ink_dim</item>
+        <item name="android:textSize">@dimen/iw_text_button</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.11</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:minHeight">@dimen/iw_btn_min_height</item>
+        <item name="android:paddingLeft">@dimen/iw_btn_padding_h</item>
+        <item name="android:paddingRight">@dimen/iw_btn_padding_h</item>
+        <item name="android:paddingTop">@dimen/iw_btn_padding_v</item>
+        <item name="android:paddingBottom">@dimen/iw_btn_padding_v</item>
+        <item name="android:gravity">center</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+    <style name="IW.Button.Primary" parent="IW.Button">
+        <item name="android:background">@drawable/iw_btn_primary</item>
+        <item name="android:textColor">@color/iw_primary_ink</item>
+    </style>
+    <style name="IW.Panel">
+        <item name="android:background">@drawable/iw_panel_surface</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+    <style name="IW.Field.Help">
+        <item name="android:textColor">@color/iw_muted_2</item>
+        <item name="android:textSize">@dimen/iw_text_help</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:lineSpacingMultiplier">1.4</item>
+    </style>
+    <style name="IW.Section.Heading">
+        <item name="android:textColor">@color/iw_muted</item>
+        <item name="android:textSize">@dimen/iw_text_section_heading</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.18</item>
+        <item name="android:textAllCaps">true</item>
+    </style>
+    <style name="IW.Section.Meta">
+        <item name="android:textColor">@color/iw_muted_2</item>
+        <item name="android:textSize">@dimen/iw_text_section_meta</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:letterSpacing">0.10</item>
+    </style>
+    <style name="IW.Toast">
+        <item name="android:background">@drawable/iw_toast_bg</item>
+        <item name="android:textColor">@color/iw_ink_dim</item>
+        <item name="android:textSize">@dimen/iw_text_toast</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:paddingLeft">@dimen/iw_toast_padding_h</item>
+        <item name="android:paddingRight">@dimen/iw_toast_padding_h</item>
+        <item name="android:paddingTop">@dimen/iw_toast_padding_v</item>
+        <item name="android:paddingBottom">@dimen/iw_toast_padding_v</item>
+    </style>
+</resources>
