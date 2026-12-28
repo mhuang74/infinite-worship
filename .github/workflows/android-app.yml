@@ -1,0 +1,117 @@
+# Android debug APK CI: run unit tests + assemble the debug APK on PRs and
+# pushes to main, upload the APK artifact on PRs, and publish the latest debug
+# APK as a public prerelease on main pushes (mirrors stream-of-worship's
+# android-app.yml).
+name: Android App Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/android-app.yml"
+      - "delivery/android/**"
+  pull_request:
+    paths:
+      - ".github/workflows/android-app.yml"
+      - "delivery/android/**"
+
+concurrency:
+  group: android-app-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-debug-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: delivery/android
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          problem-matcher: true
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Test and assemble debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug
+
+      - name: Prepare debug APK artifact
+        run: |
+          set -euo pipefail
+          mkdir -p ../../dist/android
+          cp app/build/outputs/apk/debug/app-debug.apk ../../dist/android/infinite-worship-android-debug.apk
+          sha256sum ../../dist/android/infinite-worship-android-debug.apk > ../../dist/android/infinite-worship-android-debug.apk.sha256
+
+      - name: Upload debug APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: infinite-worship-android-debug-apk
+          path: |
+            dist/android/infinite-worship-android-debug.apk
+            dist/android/infinite-worship-android-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Publish public debug APK release
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: android-debug-latest
+          RELEASE_TITLE: Infinite Worship Android Debug APK
+          APK_PATH: ../../dist/android/infinite-worship-android-debug.apk
+          CHECKSUM_PATH: ../../dist/android/infinite-worship-android-debug.apk.sha256
+        run: |
+          set -euo pipefail
+          notes_file="$(mktemp)"
+          cat > "$notes_file" <<EOF
+          Automated debug APK from the latest successful Android CI build on \`${{ github.event.repository.default_branch }}\`.
+
+          Commit: \`${{ github.sha }}\`
+          Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          Download \`infinite-worship-android-debug.apk\` from this release's assets.
+          EOF
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$notes_file" \
+              --prerelease
+            gh release upload "$RELEASE_TAG" "$APK_PATH" "$CHECKSUM_PATH" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$APK_PATH" "$CHECKSUM_PATH" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$notes_file" \
+              --prerelease \
+              --latest=false
+          fi
+
+      - name: Summarize APK
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          {
+            echo "## Android debug APK"
+            echo ""
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              echo "- Artifact: \`infinite-worship-android-debug-apk\` (1-day retention)"
+            fi
+            echo "- Public release: ${{ github.server_url }}/${{ github.repository }}/releases/tag/android-debug-latest"
+            echo "- Application ID: \`org.infiniteworship.android\`"
+            echo "- BFF base URL: \`https://infinite-worship.michaelhuang.xyz\`"
+            echo "- Install note: download the APK from the public release or unzip the workflow artifact, then install it on the device with \`adb install -r\`."
+          } >> "$GITHUB_STEP_SUMMARY"
