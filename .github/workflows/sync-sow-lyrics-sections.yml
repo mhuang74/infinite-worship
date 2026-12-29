@@ -1,6 +1,6 @@
 # Weekly admin sync: refreshes Lyrics and Song Sections for Songs imported
 # from the SOW Song Catalog when SOW's curated lyrics.lrc or recordings.sections
-# changed since Import. Runs delivery/webapp/scripts/sync-sow-lyrics-sections.mjs
+# changed since Import. Runs ops/scripts/sync-sow-lyrics-sections.mjs
 # with --apply --json; audio, Analysis, and Song status are never touched.
 #
 # Required repository secrets (Settings → Secrets and variables → Actions);
@@ -30,9 +30,6 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: delivery/webapp
     steps:
       - uses: actions/checkout@v4
 
@@ -40,13 +37,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: delivery/webapp/package-lock.json
+          cache-dependency-path: ops/scripts/package-lock.json
 
       - name: Install dependencies
+        working-directory: ops/scripts
         run: npm ci
 
       - name: Sync Lyrics and Song Sections from SOW
-        run: node scripts/sync-sow-lyrics-sections.mjs --apply --json
+        run: node ops/scripts/sync-sow-lyrics-sections.mjs --apply --json
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}

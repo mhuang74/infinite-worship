@@ -21,9 +21,9 @@
  *   5 local_exposure_penalty   Local Exposure Penalty (radius 16, decay 0.5)
  *   6 end_window_08_crossfade_4 Jump-Back Zone Level 0.8 / Crossfade 1 bar
  *
- * Requires DATABASE_URL (Infinite Worship) and `ffmpeg` on PATH. Run from
- * delivery/webapp:
- *   node scripts/simulate-playback-unevenness.mjs [--trials N] [--song-id ID]...
+ * Requires DATABASE_URL (Infinite Worship) and `ffmpeg` on PATH. Run from the
+ * repository root:
+ *   node ops/scripts/simulate-playback-unevenness.mjs [--trials N] [--song-id ID]...
  *        [--reports-dir PATH] [--prefix NAME]
  */
 import { createRequire } from 'node:module';
@@ -60,9 +60,9 @@ const MITIGATION_ARM_IDS = [
 const SOURCE_QUERY =
   "SELECT song_id, title, duration, status, audio_url, analysis_url, lyrics_url, failure_reason, sections FROM songs WHERE source = 'sow' ORDER BY title";
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url)); // delivery/webapp/scripts
-const frontend = path.dirname(scriptDir);
-const repoRoot = path.resolve(frontend, '..', '..');
+const scriptDir = path.dirname(fileURLToPath(import.meta.url)); // ops/scripts
+const repoRoot = path.resolve(scriptDir, '..', '..');
+const frontend = path.join(repoRoot, 'delivery', 'webapp');
 const defaultReportsDir = path.join(repoRoot, 'docs', 'reports');
 
 const log = console.log.bind(console);
@@ -490,7 +490,7 @@ function checkFfmpeg() {
 
 function loadModules(tempDir) {
   const require = createRequire(import.meta.url);
-  const ts = require(path.join(frontend, 'node_modules', 'typescript'));
+  const ts = require('typescript');
   const compilerOptions = {
     module: ts.ModuleKind.CommonJS,
     target: ts.ScriptTarget.ES2021,
@@ -1896,8 +1896,8 @@ ${policyRows}
       <li><strong>Statistics:</strong> primary endpoint is <code>halfPlaybackSpan.fractionOfBeats</code>. Per Song, a one-sided permutation test compares mean(uniform reference) − mean(current) using 10,000 deterministic label permutations (<code>p = (1 + count of permutedDifference ≥ observed) / (10000 + 1)</code>, seed <code>seedBase + songIndex * 100 + 9</code>). Benjamini–Hochberg step-up FDR is applied across simulated Songs (<code>q_i = min_{j ≥ i}(p_j × m / j)</code>, capped at 1); verdict is FAIL iff <code>qValue &lt; 0.05</code> and <code>meanDifference &gt; 0</code>, otherwise PASS. Mitigation arms are tested the same way against current with BH-FDR across simulated Songs within each arm (<code>improves</code> iff q &lt; 0.05 and meanDifference &gt; 0). Mean 95% CIs use deterministic nonparametric bootstrap (10,000 resamples, percentile 2.5%/97.5%, seed <code>seedBase + songIndex * 100 + armIndex * 10 + 1</code>); primary difference 95% CIs use independent bootstrap (10,000 resamples, seed <code>seedBase + songIndex * 100 + 10</code>); rates use 95% Wilson intervals with z = ${WILSON_Z}. Sample standard deviation uses n − 1 (0 for n = 1).</li>
       <li><strong>Audible timing note:</strong> audible timing comes from <code>AudioEngine</code>'s <code>onBeatChange</code> timeline. Crossfade fade-out tails are not separately counted; fade-in beats are counted.</li>
       <li><strong>Source query:</strong> <code>${escapeHtml(report.method.sourceQuery)}</code>.</li>
-      <li><strong>Reproduction</strong> (run from <code>delivery/webapp</code>, requires <code>DATABASE_URL</code> and <code>ffmpeg</code> on PATH):
-        <pre><code>node scripts/simulate-playback-unevenness.mjs</code></pre>
+      <li><strong>Reproduction</strong> (run from the repository root, requires <code>DATABASE_URL</code> and <code>ffmpeg</code> on PATH):
+        <pre><code>node ops/scripts/simulate-playback-unevenness.mjs</code></pre>
       </li>
     </ol>
   </div>

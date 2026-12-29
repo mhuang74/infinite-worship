@@ -4,7 +4,7 @@
  * assert and the pure metrics module.
  */
 import assert from 'node:assert/strict';
-import { analyzeTrial } from '../scripts/lib/playback-metrics.mjs';
+import { analyzeTrial } from '../../../ops/scripts/lib/playback-metrics.mjs';
 
 function makeBeats(count = 100, duration = 0.5) {
   return Array.from({ length: count }, (_, i) => ({

@@ -26,6 +26,7 @@ delivery/webapp/        Next.js app: UI + BFF API routes (the only app under del
 delivery/worker/        jukebox Python package + Lambda handler + Dockerfile + tests
 ops/infra/              Terraform (R2, SQS+DLQ, Lambda)
 ops/database/           Neon SQL schema + migrations
+ops/scripts/            Admin CLI + simulation scripts (Node ESM, own package.json)
 labs/                   Research notebooks and prototypes (clustering demo, legacy remixatron)
 music/                  Sample MP3 assets
 docs/                   ADRs (`docs/adr/`), agent docs, reports
