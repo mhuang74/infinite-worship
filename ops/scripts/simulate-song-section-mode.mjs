@@ -23,8 +23,8 @@
  *
  * Requires DATABASE_URL (Infinite Worship) and `ffmpeg` on PATH (used to
  * measure the leading-silence offset δ from each Song's real audio). Run from
- * delivery/webapp:
- *   node --env-file=<path-to-.env.local> scripts/simulate-song-section-mode.mjs
+ * the repository root:
+ *   node --env-file=<path-to-.env.local> ops/scripts/simulate-song-section-mode.mjs
  */
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -42,9 +42,9 @@ const SAMPLE_RATE = 44_100;
 const T95_DF24 = 2.0639;
 const SEED_BASE = 20261221;
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url)); // delivery/webapp/scripts
-const frontend = path.dirname(scriptDir);
-const repoRoot = path.resolve(frontend, '..', '..');
+const scriptDir = path.dirname(fileURLToPath(import.meta.url)); // ops/scripts
+const repoRoot = path.resolve(scriptDir, '..', '..');
+const frontend = path.join(repoRoot, 'delivery', 'webapp');
 const reportsDir = path.join(repoRoot, 'docs', 'reports');
 
 const log = console.log.bind(console);
@@ -288,7 +288,7 @@ async function main() {
 
 function loadModules(tempDir) {
   const require = createRequire(import.meta.url);
-  const ts = require(path.join(frontend, 'node_modules', 'typescript'));
+  const ts = require('typescript');
   const options = {
     module: ts.ModuleKind.CommonJS,
     target: ts.ScriptTarget.ES2021,
@@ -1446,8 +1446,8 @@ ${excludedSection}
       <li>Statistics are computed over the ${report.method.trialsPerSongPerMode} trials per Song per arm: mean (expected jumps), median, min, max, sample standard deviation (n − 1), and 95% confidence interval using t<sub>24</sub> (2.0639). Percent change is relative to the baseline mean in the per-Song results table, and relative to the previous run's Section Mode mean in the comparison; <code>n/a</code> when the denominator is 0 or previous data is absent.</li>
       <li>Previous-report comparison source: <code>${escapeHtml(comparison.previousReport)}</code>${cmpAgg.previousGeneratedAt ? ` (generated ${escapeHtml(cmpAgg.previousGeneratedAt)})` : ''}, matched by <code>song_id</code>; the previous files are not modified.</li>
     </ol>
-    <p>Reproduction (run from <code>delivery/webapp</code>):</p>
-    <pre><code>node --env-file=&lt;path-to-.env.local&gt; scripts/simulate-song-section-mode.mjs</code></pre>
+    <p>Reproduction (run from the repository root):</p>
+    <pre><code>node --env-file=&lt;path-to-.env.local&gt; ops/scripts/simulate-song-section-mode.mjs</code></pre>
   </div>
 </body>
 </html>

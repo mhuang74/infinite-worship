@@ -6,7 +6,7 @@ import type { SongSection } from './types';
  * the admin sync). Client/server-safe: no Node or server-only imports.
  *
  * Keep `parseSongSections`' normalization identical to
- * `parseSongSectionsForSync` in `src/lib/sowCatalogSync.mjs` (the Node-side
+ * `parseSongSectionsForSync` in `ops/scripts/lib/sowCatalogSync.mjs` (the Node-side
  * mirror used by the weekly sync CLI — a `.mjs` script cannot import this TS).
  */
 

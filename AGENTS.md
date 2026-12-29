@@ -22,6 +22,7 @@ BFF API routes (`src/app/api/`): `POST /uploads`, `GET /songs`, `GET /songs/sear
 - `delivery/worker/` — `jukebox` Python package (`jukebox/remixatron.py`, installable via `pyproject.toml`), `handler.py` Lambda entry, `Dockerfile` (madmom/librosa pins — see gotchas), `test_remixatron.py`
 - `ops/infra/` — Terraform: `r2.tf` (bucket + custom domain + CORS + lifecycle), `sqs.tf` (queue + DLQ + alarm), `worker.tf` (Lambda + ECR); see `ops/infra/README.md`
 - `ops/database/` — `song_schema.sql`, `migrations/` (additive, in filename order)
+- `ops/scripts/` — admin CLI + simulation scripts (Node ESM; own `package.json` with `pg`, `@aws-sdk/client-s3`, `typescript`; simulation scripts read/transpile `delivery/webapp/src/lib/` TS sources)
 - `labs/` — research notebooks and prototypes: `labs/notebooks/`, `labs/remixatron/` (ported to `delivery/worker/jukebox`), `labs/clustering/` (v1/v2 clustering listening demo; `server.py` serves on 0.0.0.0:8081 with `IW_DEMO_DATA`)
 - `music/` — sample MP3 assets; `REFERENCE/` — vendored third-party source, read-only, never built
 

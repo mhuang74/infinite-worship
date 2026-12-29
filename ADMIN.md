@@ -4,7 +4,7 @@ Operational tasks that are run by hand (or on a schedule) outside the app's norm
 
 ## Sync Lyrics and Song Sections from SOW
 
-`delivery/webapp/scripts/sync-sow-lyrics-sections.mjs` refreshes Lyrics and Song Sections for existing **Imported Songs** from the SOW Song Catalog.
+`ops/scripts/sync-sow-lyrics-sections.mjs` refreshes Lyrics and Song Sections for existing **Imported Songs** from the SOW Song Catalog.
 
 ### What it does
 
@@ -18,10 +18,10 @@ Operational tasks that are run by hand (or on a schedule) outside the app's norm
 ### Prerequisites
 
 - **Node 22** (matching the workflow).
-- Install dependencies once in `delivery/webapp` so the script resolves `pg` and `@aws-sdk/client-s3` from `delivery/webapp/node_modules`:
+- Install dependencies once in `ops/scripts` so the script resolves `pg`, `@aws-sdk/client-s3`, and `typescript` from `ops/scripts/node_modules`:
 
 ```sh
-cd delivery/webapp
+cd ops/scripts
 npm ci
 ```
 
@@ -65,32 +65,32 @@ Use the IW values from the main checkout's `delivery/webapp/.env.local` (or the 
 On Node ≥ 20.6, load `.env.local` with `--env-file`:
 
 ```sh
-node --env-file=.env.local scripts/sync-sow-lyrics-sections.mjs
+node --env-file=delivery/webapp/.env.local ops/scripts/sync-sow-lyrics-sections.mjs
 ```
 
 Otherwise export the same variables in the shell first.
 
-### Running from `delivery/webapp`
+### Running from the repository root
 
-Every command below can be prefixed with `node --env-file=.env.local` to use `delivery/webapp/.env.local` (e.g. `node --env-file=.env.local scripts/sync-sow-lyrics-sections.mjs --apply`).
+Every command below can be prefixed with `node --env-file=delivery/webapp/.env.local` to use `delivery/webapp/.env.local` (e.g. `node --env-file=delivery/webapp/.env.local ops/scripts/sync-sow-lyrics-sections.mjs --apply`).
 
 Dry run all Songs (default, no writes):
 
 ```sh
-node scripts/sync-sow-lyrics-sections.mjs
+node ops/scripts/sync-sow-lyrics-sections.mjs
 ```
 
 Apply all Songs:
 
 ```sh
-node scripts/sync-sow-lyrics-sections.mjs --apply
+node ops/scripts/sync-sow-lyrics-sections.mjs --apply
 ```
 
 Target one or more Songs with repeatable `--song <song_id>`:
 
 ```sh
-node scripts/sync-sow-lyrics-sections.mjs --song <song_id>
-node scripts/sync-sow-lyrics-sections.mjs --song <song_id> --song <another_song_id> --apply
+node ops/scripts/sync-sow-lyrics-sections.mjs --song <song_id>
+node ops/scripts/sync-sow-lyrics-sections.mjs --song <song_id> --song <another_song_id> --apply
 ```
 
 `--song` accepts only Imported SOW Songs; any unrecognized id aborts with exit code 1 before any updates.
@@ -138,7 +138,7 @@ Exit code is 1 only for an unrecognized `--song` id or when `--apply` records pe
 
 ### Scheduled and manual GitHub Actions
 
-`.github/workflows/sync-sow-lyrics-sections.yml` runs `node scripts/sync-sow-lyrics-sections.mjs --apply --json` weekly on Monday at `04:17 UTC` and on `workflow_dispatch`.
+`.github/workflows/sync-sow-lyrics-sections.yml` runs `node ops/scripts/sync-sow-lyrics-sections.mjs --apply --json` weekly on Monday at `04:17 UTC` and on `workflow_dispatch`.
 
 Repository secrets required (Settings → Secrets and variables → Actions):
 

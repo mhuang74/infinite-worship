@@ -1,8 +1,8 @@
 /**
  * Shared SOW Catalog read/copy/validate helpers for the weekly admin sync
- * CLI (`scripts/sync-sow-lyrics-sections.mjs`). Plain Node ESM (`.mjs`) so
+ * CLI (`ops/scripts/sync-sow-lyrics-sections.mjs`). Plain Node ESM (`.mjs`) so
  * the CLI can import it directly without a TypeScript build step — the same
- * reason `scripts/backfill-song-sections.mjs` inlines its parser.
+ * reason `ops/scripts/backfill-song-sections.mjs` inlines its parser.
  *
  * Validity rules MUST mirror the client/server modules:
  * - `parseLrcForSync` mirrors `src/lib/lrc.ts` `parseLrc` (`lines.length < 2`

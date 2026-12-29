@@ -819,7 +819,7 @@ Environment variables (Production + Preview):
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | finalize IAM user credentials (Phase 1) — the finalize route's `SQSClient` uses the default provider chain and Vercel has no instance role |
 
 **Weekly lyrics/sections sync:** `.github/workflows/sync-sow-lyrics-sections.yml`
-runs `delivery/webapp/scripts/sync-sow-lyrics-sections.mjs --apply` every
+runs `ops/scripts/sync-sow-lyrics-sections.mjs --apply` every
 Monday. The same env names above (`DATABASE_URL`, `R2_ENDPOINT` or
 `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
 `R2_PUBLIC_BASE`) plus the SOW catalog read-only values

@@ -8,8 +8,8 @@
  * overwrites. Missing/malformed/empty SOW sections are skipped and left NULL.
  *
  * Requires DATABASE_URL (Infinite Worship) and SOW_CATALOG_DATABASE_URL
- * (read-only SOW catalog role). Run from delivery/webapp:
- *   node scripts/backfill-song-sections.mjs
+ * (read-only SOW catalog role). Run from the repository root:
+ *   node ops/scripts/backfill-song-sections.mjs
  */
 import pg from 'pg';
 

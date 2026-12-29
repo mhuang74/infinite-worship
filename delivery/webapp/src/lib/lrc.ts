@@ -17,7 +17,7 @@
  *   else the LRC is unusable for sync and playback runs lyric-less.
  *
  * Keep this validity rule identical to `parseLrcForSync` in
- * `src/lib/sowCatalogSync.mjs` (the Node-side mirror used by the weekly
+ * `ops/scripts/lib/sowCatalogSync.mjs` (the Node-side mirror used by the weekly
  * Lyrics/Song Sections sync CLI — a `.mjs` script cannot import this TS).
  */
 

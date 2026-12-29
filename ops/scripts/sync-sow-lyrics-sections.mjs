@@ -10,8 +10,8 @@
  * <2 timestamped lines, invalid sections, missing/uncurated recording) are
  * reported as PROBLEM and leave the Song untouched.
  *
- * Usage (from delivery/webapp):
- *   node scripts/sync-sow-lyrics-sections.mjs [--apply] [--song <song_id>]... [--json]
+ * Usage (from the repository root):
+ *   node ops/scripts/sync-sow-lyrics-sections.mjs [--apply] [--song <song_id>]... [--json]
  *
  * --apply performs writes (default dry-run). --json replaces the human table
  * on stdout with one JSON object; diagnostics go to stderr.
@@ -33,7 +33,7 @@ import {
   readSowSections,
   sowR2Client,
   unifiedLrcDiff,
-} from '../src/lib/sowCatalogSync.mjs';
+} from './lib/sowCatalogSync.mjs';
 
 const { Pool } = pg;
 

@@ -6,8 +6,8 @@
  * Idempotent: an existing IW grid is never overwritten, and no Song rows,
  * audio, Analysis JSON, or statuses are touched.
  *
- * Usage (from delivery/webapp):
- *   node scripts/backfill-beat-grids.mjs [--apply] [--song <song_id>]... [--json]
+ * Usage (from the repository root):
+ *   node ops/scripts/backfill-beat-grids.mjs [--apply] [--song <song_id>]... [--json]
  *
  * --apply performs writes (default dry-run). --song filters to the listed
  * imported SOW Songs; unknown IDs are reported and fail the run. --json
@@ -25,7 +25,7 @@ import {
   putIwBeatGrid,
   readSowBeatGrid,
   sowR2Client,
-} from '../src/lib/sowCatalogSync.mjs';
+} from './lib/sowCatalogSync.mjs';
 
 const { Pool } = pg;
 
