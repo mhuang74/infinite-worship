@@ -91,6 +91,17 @@ export function lyricsUrlFor(publicBase, songId, lrcSha256) {
   return `${publicBase.replace(/\/+$/, '')}/${lyricsObjectKey(songId, lrcSha256)}`;
 }
 
+/**
+ * IW object key from a public lyrics URL (`media/<song_id>.lrc` or
+ * `media/<song_id>.<sha12>.lrc`). Returns null for a falsy URL.
+ */
+export function lyricsKeyFromUrl(publicBase, url) {
+  if (!url) return null;
+  const base = publicBase.replace(/\/+$/, '');
+  if (url.startsWith(`${base}/`)) return url.slice(base.length + 1);
+  return new URL(url).pathname.replace(/^\/+/, '');
+}
+
 function missingEnv(env, names) {
   const missing = names.filter((name) => !env[name]);
   if (missing.length > 0) {
@@ -165,6 +176,153 @@ export async function readSowLyrics(s3, bucket, hashPrefix) {
   }
   const sha256 = createHash('sha256').update(text, 'utf8').digest('hex');
   return { text, sha256 };
+}
+
+/**
+ * Read an IW LRC object as UTF-8 text. Returns null for a missing key
+ * (NoSuchKey/404) and propagates any other R2 error.
+ */
+export async function readIwLyrics(s3, bucket, key) {
+  try {
+    const obj = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return obj.Body ? await obj.Body.transformToString('utf-8') : '';
+  } catch (err) {
+    if (isMissingKey(err)) return null;
+    throw err;
+  }
+}
+
+/**
+ * Whitespace-insensitive canonical form of one LRC line for content diffs:
+ * leading timestamp tags (TIME_RE) are kept verbatim and concatenated, and
+ * the remaining text has whitespace runs collapsed to one space and trimmed.
+ * Examples: `[00:29.72] 大山` and `[00:29.72]大山` → `[00:29.72] 大山`;
+ * `[01:24.25] ` and `[01:24.25]` → `[01:24.25]`;
+ * `[00:01.00][00:04.00] a  b ` → `[00:01.00][00:04.00] a b`.
+ */
+export function normalizeLrcLineForDiff(line) {
+  let rest = line.trim();
+  let tags = '';
+  for (;;) {
+    const match = /^\[([^\]]*)\](.*)$/.exec(rest);
+    if (!match || !TIME_RE.test(match[1])) break;
+    tags += `[${match[1]}]`;
+    rest = match[2];
+  }
+  const text = rest.replace(/\s+/g, ' ').trim();
+  if (text === '') return tags;
+  if (tags === '') return text;
+  return `${tags} ${text}`;
+}
+
+/**
+ * Normalized line array for a whole LRC document. null → []; one trailing
+ * empty element caused by a final newline is dropped; interior empty lines
+ * stay as ''.
+ */
+export function normalizeLrcForDiff(text) {
+  if (text === null || text === undefined) return [];
+  const lines = text.split(/\r\n|\n|\r/);
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines.map(normalizeLrcLineForDiff);
+}
+
+/**
+ * Line-level unified diff over whitespace-normalized LRC lines. Returns ''
+ * when the canonical content is equal. Otherwise returns `--- oldLabel` /
+ * `+++ newLabel` headers followed by unified hunks with 3 lines of context
+ * (changes separated by ≤ 6 equal lines merge into one hunk).
+ */
+export function unifiedLrcDiff(oldText, newText, oldLabel, newLabel) {
+  const oldLines = normalizeLrcForDiff(oldText);
+  const newLines = normalizeLrcForDiff(newText);
+  const m = oldLines.length;
+  const n = newLines.length;
+  let identical = m === n;
+  for (let k = 0; identical && k < m; k++) {
+    if (oldLines[k] !== newLines[k]) identical = false;
+  }
+  if (identical) return '';
+
+  // Deterministic LCS DP over normalized lines.
+  const lcs = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      lcs[i][j] =
+        oldLines[i] === newLines[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (oldLines[i] === newLines[j]) {
+      ops.push({ type: 'equal', text: oldLines[i] });
+      i++;
+      j++;
+    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) {
+      ops.push({ type: 'delete', text: oldLines[i] });
+      i++;
+    } else {
+      ops.push({ type: 'insert', text: newLines[j] });
+      j++;
+    }
+  }
+  while (i < m) {
+    ops.push({ type: 'delete', text: oldLines[i] });
+    i++;
+  }
+  while (j < n) {
+    ops.push({ type: 'insert', text: newLines[j] });
+    j++;
+  }
+
+  // Lines consumed before each op on the old/new sides.
+  const oldBefore = new Array(ops.length + 1).fill(0);
+  const newBefore = new Array(ops.length + 1).fill(0);
+  for (let k = 0; k < ops.length; k++) {
+    oldBefore[k + 1] = oldBefore[k] + (ops[k].type === 'insert' ? 0 : 1);
+    newBefore[k + 1] = newBefore[k] + (ops[k].type === 'delete' ? 0 : 1);
+  }
+
+  // Contiguous non-equal op blocks → hunks with 3 lines of context.
+  const hunks = [];
+  let k = 0;
+  while (k < ops.length) {
+    if (ops[k].type === 'equal') {
+      k++;
+      continue;
+    }
+    const blockStart = k;
+    while (k < ops.length && ops[k].type !== 'equal') k++;
+    const start = Math.max(0, blockStart - 3);
+    const end = Math.min(ops.length, k + 3);
+    const last = hunks[hunks.length - 1];
+    if (last && start <= last.end) {
+      last.end = Math.max(last.end, end);
+    } else {
+      hunks.push({ start, end });
+    }
+  }
+
+  let out = `--- ${oldLabel}\n+++ ${newLabel}\n`;
+  for (const hunk of hunks) {
+    let oldCount = 0;
+    let newCount = 0;
+    for (let x = hunk.start; x < hunk.end; x++) {
+      if (ops[x].type !== 'insert') oldCount++;
+      if (ops[x].type !== 'delete') newCount++;
+    }
+    const oldStart = oldCount > 0 ? oldBefore[hunk.start] + 1 : oldBefore[hunk.start];
+    const newStart = newCount > 0 ? newBefore[hunk.start] + 1 : newBefore[hunk.start];
+    out += `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@\n`;
+    for (let x = hunk.start; x < hunk.end; x++) {
+      const prefix = ops[x].type === 'equal' ? ' ' : ops[x].type === 'delete' ? '-' : '+';
+      out += `${prefix}${ops[x].text}\n`;
+    }
+  }
+  return out;
 }
 
 /** Validate SOW raw sections; throws Error('missing or invalid song sections'). */

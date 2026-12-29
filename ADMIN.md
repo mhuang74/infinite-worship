@@ -9,10 +9,11 @@ Operational tasks that are run by hand (or on a schedule) outside the app's norm
 ### What it does
 
 - Selects existing Imported Songs (`songs.source = 'sow'` and `sow_recording_id IS NOT NULL`).
-- Validates SOW's curated `${hash_prefix}/lyrics.lrc` (at least two timestamped lines) and `recordings.sections`, then copies usable LRC bytes into IW R2 at `media/<song_id>.<sha12>.lrc` and updates `songs.lyrics_url` and `songs.sections` when they changed.
+- Ignores `recordings.lrc_status`: any existing, valid `${hash_prefix}/lyrics.lrc` from a published/review recording is copied/updated, even when `lrc_status` is not `completed`. (Catalog/import pickers are unchanged and still require `lrc_status = 'completed'`.)
+- Validates SOW's `${hash_prefix}/lyrics.lrc` (at least two timestamped lines) and `recordings.sections`, then copies usable LRC bytes into IW R2 at `media/<song_id>.<sha12>.lrc` and updates `songs.lyrics_url` and `songs.sections` when they changed.
 - Never touches Audio, Analysis, or Song status. Old LRC objects are never deleted.
 - Idempotent: a Song with nothing to change is reported as `UNCHANGED`.
-- Unusable or missing SOW sources (missing lyrics, fewer than two timestamped lines, invalid sections, missing/uncurated recording) are reported as `PROBLEM` and leave the Song untouched.
+- Unusable or missing SOW sources (missing lyrics, fewer than two timestamped lines, invalid sections, no published/review non-deleted recording) are reported as `PROBLEM` and leave the Song untouched.
 
 ### Prerequisites
 
@@ -95,6 +96,20 @@ node scripts/sync-sow-lyrics-sections.mjs --song <song_id> --song <another_song_
 `--song` accepts only Imported SOW Songs; any unrecognized id aborts with exit code 1 before any updates.
 
 Add `--json` to any invocation (e.g. `--apply --json`): stdout becomes one JSON object `{ apply, songs, summary }` and diagnostics go to stderr.
+
+Each entry in `songs` has the shape `{ song_id, action, lyrics_changed, lyrics_content_changed, sections_changed, lyrics_diff, message }`:
+
+- `lyrics_changed` is URL-based: the desired bytes-derived `lyrics_url` differs from the stored one.
+- `lyrics_content_changed` is content-based: `true`/`false` from comparing the previous IW LRC content with the new SOW LRC content (whitespace-insensitive), or `null` when the previous LRC could not be read. It is `false` for `unchanged`/`problem`/`error` entries.
+- `lyrics_diff` is a unified diff of the LRC content when `lyrics_content_changed` is `true` (or `(previous LRC unavailable: …)` when the old object read failed), and `null` otherwise. The comparison is whitespace-insensitive: per line, timestamp tags (`[mm:ss.xx]`) are kept verbatim and the remaining text has whitespace runs collapsed to one space and trimmed, so URL-only migrations and whitespace-only edits produce `lyrics_content_changed: false` and `lyrics_diff: null`.
+- Whenever `lyrics_diff` is non-null, the CLI also prints a trace block to stderr (both `--json` and human modes, dry-run and apply):
+
+```text
+LRC DIFF <song_id>
+<unified diff>
+```
+
+This keeps the `--json` stdout contract (one JSON object) while surfacing the diff in the GitHub Actions step trace.
 
 Run the dry run first and review `STALE` / `PROBLEM` output before using `--apply`.
 
